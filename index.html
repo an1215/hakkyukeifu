@@ -109,7 +109,7 @@
 <script type="text/babel" data-presets="react">
 const { useState, useMemo, useEffect, useRef } = React;
 // 版の表記はここ1か所だけ。版を上げたらここを書き換え、コミットの見出しの先頭にも版名を書く。
-const GAME_VERSION = "v256";
+const GAME_VERSION = "v261";
 
 // ================= 試合の物理エンジン(v151) =================
 // 正本は prototypes/match_engine.js。直したら node tools/sync_engine.js で下の印の間を差し替える(手で書き換えない)。
@@ -712,7 +712,7 @@ function simSteal(st, rng) {
   // 走者は第2リードから動き出しているので少し初速がある(2.2m/s)。最後は滑り込み(+0.1秒)
   const d = BL - lead - 0.6, v0 = 2.2, tAcc = (vmax - v0) / RUN_ACC, dAcc = v0 * tAcc + 0.5 * RUN_ACC * tAcc * tAcc;
   const tRun = jump + (d <= dAcc ? (-v0 + Math.sqrt(v0 * v0 + 2 * RUN_ACC * d)) / RUN_ACC : tAcc + (d - dAcc) / vmax) + 0.12;
-  const tPitch = 1.25 + rng() * 0.35 + (st.pitcher && st.pitcher.lefty ? 0.05 : 0); // 投手が投げてミットに届くまで(クイックの上手さ・球種でばらつく)
+  const tPitch = 1.25 + rng() * 0.35 + (st.pitcher && st.pitcher.lefty ? 0.05 : 0) - (st.pitchout ? 0.22 : 0); // 投手が投げてミットに届くまで(クイックの上手さ・球種でばらつく)。v260 ウエスト(盗塁警戒)なら捕手が立って捕り、速く二塁へ
   const dd = mdist(BASE_M[0], BASE_M[2]);
   const wobble = rng() * (0.05 + Math.max(0, dd - 30) * 0.014) * (1.3 - C.ar / 200);
   const pop = C.transfer + 0.05 + throwT(dd, C.throwV) + wobble; // 捕ってから二塁に届くまで
@@ -896,7 +896,7 @@ function addScoutObs(id, n, tags) {
 function scoutEst(e) { const o = scoutObsStore[e.id]; if (!o || !(o.n > 0)) return null; return e.score + (e.mat || 0) + o.e * 10 / Math.sqrt(o.n) + (o.b || 0); }
 // v251 甲子園・センバツのベストナインは見立てに小さく上乗せ(+2ずつ)。大舞台の実績をスカウトが評価する(案B・小さく)
 const SCOUT_BIGSTAGE_BONUS = 2;
-const U18_KOSHIEN_BONUS = 22, U18_BESTNINE_BONUS = 8, U18_TOP_BONUS = 0, U18_TOP_MIN = 100; /* = DRAFT_HS_MAIN_MIN(94)+6。DRAFT_HS_MAIN_MIN はこの行より後で定義されるので数で書く */ // v256 甲子園組の上乗せを 30→22、ベストナイン 8。U18_TOP_BONUS(見立てが上位候補なら甲子園に関係なく上乗せ)は測って 0 にした(自動プレイ1世界: +22/+8 で甲子園組 10/20、1位指名 6/6・1〜3位 11/16。feedback 12/11 4-3) // v254 高校日本代表の選考: 夏の甲子園に出た選手・甲子園ベストナインの上乗せ(見立ての目盛り)
+const U18_KOSHIEN_BONUS = 15, U18_BESTNINE_BONUS = 45, U18_TOP_BONUS = 0, U18_TOP_MIN = 100; // v260 甲子園+15(22から下げ)、甲子園(夏・春)のベストナインは+45=ほぼ確実に入る(feedback 12/15 測定1)。 /* = DRAFT_HS_MAIN_MIN(94)+6。DRAFT_HS_MAIN_MIN はこの行より後で定義されるので数で書く */ // v256 甲子園組の上乗せを 30→22、ベストナイン 8。U18_TOP_BONUS(見立てが上位候補なら甲子園に関係なく上乗せ)は測って 0 にした(自動プレイ1世界: +22/+8 で甲子園組 10/20、1位指名 6/6・1〜3位 11/16。feedback 12/11 4-3) // v254 高校日本代表の選考: 夏の甲子園に出た選手・甲子園ベストナインの上乗せ(見立ての目盛り)
 function addScoutBonus(id, b) { if (!id || !b) return; let o = scoutObsStore[id]; if (!o) o = scoutObsStore[id] = { n: 0, e: clamp(gaussRand(), -2.5, 2.5) }; o.b = (o.b || 0) + b; }
 // v244 一覧に出す見立て: 観測が少ないうちは平均(SCOUT_PRIOR_MEAN)の側へ寄せる(見た回数 n に対して n/(n+K))。
 // 上位40人を選ぶと「たまたま高く見積もられた選手」が集まり、春の時点で閾値を超える人数が増えるため。ドラフト・代表選考が使う scoutEst(生の見立て)は変えない
@@ -947,15 +947,20 @@ function schoolHist(name, kind) { return (schoolHistStore[name] || {})[kind] || 
 // 型は「セオリー条件を満たす場面での頻度の重み」 に留め、固定行動はさせない(=阿呆監督防止)。
 function strHash(s) { let h = 7; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
 const MGR_STYLE_LABEL = { small: "スモールボール", slug: "強打志向", speed: "機動力重視", quick: "継投に迷いなし", balance: "オーソドックス" };
+// v260 読みの癖(feedback 12/15 2): 慎重=仕掛けの匂う場面で警戒(ウエスト・前進・外す)をよく出す / 強気=あまり出さない(自分の仕掛けは引っ込めない) / 普通=中間。校名から決定論(乱数なし)
+const MGR_READ_LABEL = { careful: "慎重", normal: "普通", bold: "強気" };
+const MGR_READ_MUL = { careful: 1.6, normal: 1.0, bold: 0.5 }; // 警戒を出す見込みの倍率
+const MGR_READ_CANCEL = { careful: 0.8, normal: 0.5, bold: 0.2 }; // 相手の警戒が見えた時に自分の仕掛けを引っ込める率
 function mgrOf(school) {
   const h = strHash(school.name || "");
   const keys = ["small", "slug", "speed", "quick", "balance", "balance"]; // 1/3はバランス型(=個性は少数派)
   const style = keys[h % keys.length];
   const mname = SURNAMES[(h >> 4) % SURNAMES.length];
-  return { name: mname, style, label: MGR_STYLE_LABEL[style] };
+  const read = ["careful", "normal", "bold"][(h >> 8) % 3];
+  return { name: mname, style, label: MGR_STYLE_LABEL[style], read, readLabel: MGR_READ_LABEL[read] };
 }
-// ユーザー要望(他校エース負荷): 発生源は乱数でなく「勝ち上がった試合数×エース依存度」。自校のwear(肩肘)と対等の因果。
-// キーは 校名|エース名 なので世代交代で新エースになれば自然にゼロから。判定は決定論(同状態なら同結果=大会中にブレない)。
+const mgrPolicy = (style) => (style === "small" ? "bunt" : style === "slug" ? "slug" : style === "speed" ? "speed" : "balance"); // 監督の色→攻撃方針(自動采配の線)
+// v260 旧「他校エース負荷」(aceLoadStore)は廃止。セーブの読み書きの互換のため空の入れ物だけ残す
 let aceLoadStore = {};
 // v178 夏に敗退した他校の「敗退日」(年度内の通算日)。キー=県|校名。日付が来た校から3年が抜けて新チームになる(App側 useEffect で消化)。
 // 自校は県で負けた時点で3年が引退する(retireData)。他校も同じ因果で、9/1の一括処理を待たずに敗退日で引退させる。
@@ -971,25 +976,14 @@ function markSummerOut(school, tkey, ri) { // tkey末尾(summer/national)で大�
 function markSummerOutBracket(b, kind) { // 一括シミュ済みのトーナメント表から、負けた校に敗退日を付ける
   (b && b.rounds || []).forEach((rd, ri) => rd.forEach((m) => { if (m.winner && m.a && m.b) markSummerOut((m.winner === m.a ? m.b : m.a).school, `x-${kind}`, ri); }));
 }
-function aceKey(school) { return school && school.ace ? school.name + "|" + school.ace.name : null; }
-function addAceLoad(school, games, mul) {
-  const k = aceKey(school); if (!k || !games) return;
-  const dep = clamp(1.35 - (school.prestige || 40) / 90, 0.7, 1.2); // 弱小ほどエース依存(=層が薄い)
-  const e = aceLoadStore[k] = aceLoadStore[k] || { load: 0, y: _gameYear };
-  e.load += games * dep * (mul || 1);
-  e.y = _gameYear;
-}
-// エースの現在状態: out=登板回避 / velDown=球威低下。判定は負荷とキーからの決定論(乱数は個体差の揺らぎとしてhashに内包)。
+// v260 季節の負荷(aceLoadStore)をやめ、肩肘の消耗(wear)に一本化(feedback 12/15 3 案A。自校と同じ因果が1本)。他校の投手も球数×0.04 で積み、日数で抜ける(cpuRestBeforeGame)。
+// ここは表示用の状態だけ(偵察・対戦カード)。能力への効き目は pitcherEff の wear の式そのもの(30を超えた分×0.14)。登板回避(out)は常に false(2番手の繰り上げは疲労込みの並びで自然に起きる)
 function aceStatus(school) {
-  const k = aceKey(school); if (!k) return { out: false, velDown: 0, load: 0 };
-  const e = aceLoadStore[k];
-  if (!e || e.y < _gameYear - 1) return { out: false, velDown: 0, load: 0 };
-  const L = e.load;
-  if (L < 7) return { out: false, velDown: 0, load: L };
-  const roll = profRand(strHash(k), Math.round(L * 10)) % 1000 / 1000; // 決定論の揺らぎ(=同じ酷使でも壊れない者もいる)
-  const pOut = clamp((L - 11) * 0.055, 0, 0.5);
-  if (roll < pOut) return { out: true, velDown: 0, load: L };
-  return { out: false, velDown: L >= 9 ? Math.min(6, Math.round((L - 7) * 1.2)) : 0, load: L };
+  const ps = ((school && school.prospects) || []).filter((p) => p && p.pit);
+  if (!ps.length) return { out: false, velDown: 0, load: 0 };
+  const ace = ps.slice().sort((a, b) => pitRatingRaw(b) - pitRatingRaw(a))[0];
+  const w = ace.wear || 0;
+  return { out: false, velDown: w > 30 ? Math.round((w - 30) * 0.14) : 0, load: w };
 }
 let nameUsed = new Set();
 const SURNAMES = ["佐藤","鈴木","高橋","田中","伊藤","渡辺","山本","中村","小林","加藤","吉田","山田","松本","井上","木村","林","斎藤","清水","山口","阿部","森","池田","橋本","石川","前田","藤田","後藤","岡田","長谷川","村上","近藤","石井","坂本","遠藤","青木","西村","福田","太田","三浦","岡本","柴田","宮崎","酒井","工藤","横山","宮本","内田","高木","安藤","島田","谷口","大野","原田","菅原","武田","上田","杉山","千葉","村田","増田","小川","五十嵐","真田","佐伯","北村","宮沢","東雲","綾瀬","橘","神谷"];
@@ -1011,6 +1005,10 @@ function sanitizeGradeRetire(school) {
   return school;
 }
 const rank = (v) => (v >= 90 ? "S" : v >= 80 ? "A" : v >= 70 ? "B" : v >= 60 ? "C" : v >= 50 ? "D" : v >= 40 ? "E" : v >= 30 ? "F" : "G");
+// v257 4-1 学校の項目ごとの力は幅で出す(「C〜B」)。lv=相手を知っている深さ(scoutLevel 0〜3): 0=±10, 1=±7, 2=±4, 3=そのまま。対戦・合宿・OB・県内で狭まる(ユーザー決定)
+const rankBand = (v, lv) => { const w = lv >= 3 ? 0 : lv === 2 ? 4 : lv === 1 ? 7 : 10; const lo = rank(v - w), hi = rank(v + w); return lo === hi ? lo : `${lo}〜${hi}`; };
+// v257 4-1 県内の順位は4段で言う(上位1割=県内上位、3割まで=上位争い、65%まで=中位、残り=下位)
+const prefRankWord = (rk, n) => { const f = rk / Math.max(1, n); return f <= 0.1 ? "県内上位" : f <= 0.3 ? "上位争い" : f <= 0.65 ? "中位" : "下位"; };
 // 細分化ランク(上位ほど細かい。Sは独立、100超は規格外)。育成システム用。
 const rankFine = (v) => (v >= 100 ? "規格外" : v >= 95 ? "S" : v >= 90 ? "A+" : v >= 86 ? "A" : v >= 82 ? "B+" : v >= 78 ? "B" : v >= 73 ? "C+" : v >= 68 ? "C" : v >= 62 ? "D+" : v >= 55 ? "D" : v >= 48 ? "E+" : v >= 40 ? "E" : v >= 33 ? "F" : "G");
 const rankColor = (v) => (v >= 80 ? "#ff6b4a" : v >= 70 ? "#ffae42" : v >= 60 ? "#ffd34d" : v >= 50 ? "#7ec8e3" : "#94a39a");
@@ -1335,18 +1333,38 @@ const PRACTICE_POLICIES = [
   { key: "real", name: "実戦形式", desc: "紅白戦中心:調子・経験UP/疲労やや増" },
 ];
 
-const ATTACK_POLICIES = [
-  { key: "aggressive", name: "強攻重視", desc: "バント少・打って勝つ" },
-  { key: "speed", name: "機動力重視", desc: "盗塁・走塁を積極的に" },
-  { key: "balance", name: "バランス", desc: "状況に応じた標準采配" },
-  { key: "bunt", name: "小技重視", desc: "バント多め・手堅く" },
-  { key: "slug", name: "長打狙い", desc: "一発狙い/三振も増える" },
+const ATTACK_POLICIES = [ // v260 how=効き目の一文(言葉で。文言は案)
+  { key: "aggressive", name: "強攻重視", desc: "バント少・打って勝つ", how: "送らず打つ。相手の守備に穴がある時に向く" },
+  { key: "speed", name: "機動力重視", desc: "盗塁・走塁を積極的に", how: "盗塁・エンドランを仕掛けやすくなる。相手の捕手の肩が弱いほど活きる" },
+  { key: "balance", name: "バランス", desc: "状況に応じた標準采配", how: "場面に応じて仕掛ける。相手を選ばない" },
+  { key: "bunt", name: "小技重視", desc: "バント多め・手堅く", how: "走者が出たら送る。相手の投手の制球が良く、守備が堅い時に向く" },
+  { key: "slug", name: "長打狙い", desc: "一発狙い/三振も増える", how: "一発を狙う。三振は増える。相手の投手の球威が落ちている時に向く" },
 ];
+// v260 偵察で分かっている時だけ、方針と相手の相性を1行(feedback 12/14 1-2。文言は案)。lv=偵察の深さ
+function policyFit(kind, key, school, lv) {
+  if (!school || lv <= 0) return null;
+  const core = autoLineupCore(school.prospects || [], true);
+  const mgr = mgrOf(school), ace = core.pitchers[0];
+  const c = core.lineup.find((sl) => sl.pos === "捕"), ar = c ? c.pl.ar : 50;
+  const fld = core.lineup.filter((sl) => sl.pos !== "DH" && sl.pos !== "投"), fr = fld.length ? fld.reduce((a, sl) => a + fieldEffAt(sl.pl, sl.pos), 0) / fld.length : 50;
+  const bats = core.lineup.filter((sl) => sl.pos !== "投").map((sl) => sl.pl), pw = bats.filter((p) => p.pw >= 65).length;
+  if (kind === "atk") {
+    if (key === "speed") { if (lv >= 2 && ar < 50) return "偵察: 相手の捕手の肩は弱い → 機動力が活きる"; if (lv >= 2 && ar >= 70) return "偵察: 相手の捕手の肩は強い → 機動力は通りにくい"; if (mgr.read === "careful") return "偵察: 相手は盗塁を刺しに来る慎重な監督 → 機動力は通りにくい"; }
+    if (key === "bunt") { if (lv >= 2 && fr >= 62 && ace && ace.pit && ace.pit.con >= 62) return "偵察: 相手の投手は制球が良く守備も堅い → 小技で1点を取りにいく価値あり"; if (mgr.read === "careful") return "偵察: 相手は警戒の多い監督 → バントは読まれやすい"; }
+    if (key === "aggressive" && lv >= 2 && fr < 50) return "偵察: 相手の守備に穴がある → 強攻が向く";
+    if (key === "slug" && ace && ace.pit && ace.pit.vel < 55) return "偵察: 相手の投手は球威がない → 長打狙いが向く";
+    return null;
+  }
+  if (key === "small" && mgr.style === "small") return "偵察: 相手は小技を使う監督 → 攻めの守備が当たりやすい";
+  if (key === "slug" && pw >= 3) return "偵察: 相手に長打力のある打者が多い → 長打警戒が向く";
+  if (key === "balance" && mgr.read === "bold") return "偵察: 相手は強気な監督 → 仕掛けは多い。守備の札で読みにいく価値あり";
+  return null;
+}
 // v160 守備方針(試合前の作戦)。自動の守備位置の「採る割合」を動かすだけで、守備力は変えない
 const DEF_POLICIES = [
-  { key: "balance", name: "標準", desc: "状況に応じた守備位置" },
-  { key: "small", name: "攻めの守備", desc: "前進・バント警戒を多く" },
-  { key: "slug", name: "長打警戒", desc: "外野を深く、前進は少なく" },
+  { key: "balance", name: "標準", desc: "状況に応じた守備位置", how: "場面に応じて守備位置と警戒を決める" },
+  { key: "small", name: "攻めの守備", desc: "前進・バント警戒を多く", how: "前進・バント警戒・ウエストを多く採る。相手が小技を使う監督なら当たりやすい" },
+  { key: "slug", name: "長打警戒", desc: "外野を深く、前進は少なく", how: "外野を深く守り、警戒は少なめ。相手に長打力のある打者が多い時に向く" },
 ];
 const SUB_POLICY = ["積極的", "標準", "慎重", "なし"];
 const PITCH_PLAN = [
@@ -1995,8 +2013,8 @@ function hmChoose(kid, schools, year, extraOf, full, away) { // full=今年す�
   return best;
 }
 function hmMakeKid(pos, quality, opts) {
-  const genius = !!opts.genius;
-  return { id: `hm${r(1e9)}`, name: genName(), pos, quality: clamp(Math.round(quality + (genius ? 6 : 0)), 40, 96), genius, capBias: capBiasRoll(false), faceKey: `c${r(1e9)}#${r(1e9)}`, estC: clamp(Math.round(quality + rr(-6, 6)), 30, 96), home: opts.home || null, tie: opts.tie || null, nat: !!opts.nat, regionKey: opts.regionKey, pref: opts.pref || null /* 地元の県(v252 全員に) */, far: !!opts.far /* v251 他県の名簿の子 */, look: hmLook(pos, quality) /* v252 見える素材 */ || null, school: null, when: null, why: null, isMe: false };
+  const genius = !!opts.genius || !!opts.outlier;
+  return { id: `hm${r(1e9)}`, name: genName(), pos, quality: clamp(Math.round(quality + (genius ? 6 : 0)), 40, 96), genius, outlier: !!opts.outlier, /* v259 規格外の子(名簿経由) */ capBias: capBiasRoll(false), faceKey: `c${r(1e9)}#${r(1e9)}`, estC: clamp(Math.round(quality + rr(-6, 6)), 30, 96), home: opts.home || null, tie: opts.tie || null, nat: !!opts.nat, regionKey: opts.regionKey, pref: opts.pref || null /* 地元の県(v252 全員に) */, far: !!opts.far /* v251 他県の名簿の子 */, look: hmLook(pos, quality) /* v252 見える素材 */ || null, school: null, when: null, why: null, isMe: false };
 }
 // v251 他県の注目中学生: 県ごとに自県の名簿と同じ12人・同じ質(56+0〜32、怪物8%)。選び方も自県の子と同じ(評判・実績・縁・地元、1校は年2人まで)。
 // 自校の視察・名簿の画面・記事には出ない(見えない世界で同じ因果が回る)。all=自県も含める(新しい世界の種まき用)
@@ -2011,8 +2029,22 @@ function hmMakeFarKids(prefWorlds, all) {
       const pos = Math.random() < 0.4 ? "投" : pick(FPOS);
       far.push(hmMakeKid(pos, 56 + rr(0, 32), { genius: Math.random() < 0.08, home: pick(sch).name, tie: Math.random() < 0.3 && strong.length ? pick(strong).name : null, pref, far: true }));
     }
+    far.push(...hmOutlierKids(sch, pref, true, strong)); // v259
   }
   return far;
+}
+// v259 規格外の子のうち名簿に載る分。各校の新入生の人数ぶんだけ 0.3%×(1-KEEP) で引く(=各校に直接出ていた分を名簿に移す)。地元は本来入るはずだった校。行き先は hmChoose(評判・実績・縁・地元・越境)
+function hmOutlierKids(schools, pref, far, strong) {
+  const out = [];
+  for (const s of schools) {
+    const n = intakeCountForRep(s.prestige != null ? s.prestige : 40);
+    for (let i = 0; i < n; i++) {
+      if (Math.random() >= HM_OUTLIER_BASE * (1 - HM_OUTLIER_KEEP)) continue;
+      const pos = Math.random() < 0.32 ? "投" : pick(FPOS);
+      out.push(hmMakeKid(pos, 95 + r(11), { outlier: true, home: s.name, tie: Math.random() < 0.3 && strong && strong.length ? pick(strong).name : null, pref, far }));
+    }
+  }
+  return out;
 }
 const hmAllKids = (pool) => [...(pool.kids || []), ...(pool.far || [])];
 function hmMakePool(prefSchools, allRegions, year, prefWorlds) {
@@ -2022,6 +2054,7 @@ function hmMakePool(prefSchools, allRegions, year, prefWorlds) {
     const pos = Math.random() < 0.4 ? "投" : pick(FPOS);
     kids.push(hmMakeKid(pos, 56 + rr(0, 32), { genius: Math.random() < 0.08, home: pick(prefSchools).name, tie: Math.random() < 0.3 && strong.length ? pick(strong).name : null, pref: PLAYER_PREF }));
   }
+  kids.push(...hmOutlierKids(prefSchools, PLAYER_PREF, false, strong)); // v259 自県の規格外の子も名簿に(視察で見つけられる)
   const rks = Object.keys(allRegions || {}).filter((k) => (allRegions[k] || []).length >= 4);
   for (let i = 0; i < 6 && rks.length; i++) {
     const rk = pick(rks); const sch = allRegions[rk];
@@ -2057,6 +2090,7 @@ function genIntake(rep, scouted, extraN) {
     let p;
     if (sc.genius) { genFielder._forceGenius = true; genPitcher._forceGenius = true; }
     if (sc.gem) { genFielder._forceGem = true; genPitcher._forceGem = true; }
+    if (sc.outlier) { genFielder._forceOutlier = true; genPitcher._forceOutlier = true; } // v259 名簿の規格外の子
     genFielder._capBias = sc.capBias || 0; // v215
     if (sc.pos === "投") { p = genPitcher(1, sc.quality); }
     else { p = genFielder(1, sc.quality, sc.pos); }
@@ -2358,8 +2392,6 @@ function computeSchoolStats(s) {
 }
 function evolveSummer(s, news) {
   if (s._summerDone) return; // v178 冪等。敗退日に先に抜けた校を9/1の一括処理で二重に動かさない
-  // エース負荷: 夏を終えて秋までに半減(=休養期間)。エース自体が代替わりすればキーが変わり自然にゼロ。
-  { const k = aceKey(s); if (k && aceLoadStore[k]) aceLoadStore[k].load *= 0.5; }
   // 夏が終わると3年生が引退。エースが3年なら新エース(下級生)に交代。
   s.retiredAce = null;
   if (s.ace.grade >= 3) {
@@ -2390,8 +2422,6 @@ function evolveSummer(s, news) {
 function tierFromBase(b) { return b >= 61 ? 4 : b >= 48 ? 3 : b >= 40 ? 2 : b >= 31 ? 1 : 0; }
 function prestigeSoftTop(v) { return clamp((64 - v) / 8, 0.1, 1); } // v239 評判の上がり幅は上限64に近いほど縮む(56から効き始め、64で1割)。名門が64に貼り付くのを防ぐ
 function evolveApril(s, news, peers, groupType) {
-  // エース負荷: 冬を越えてリセット(=オフの回復。自校のwearも冬に回復するのと対等)。
-  { const k = aceKey(s); if (k && aceLoadStore[k]) aceLoadStore[k].load = 0; }
   s.ace.grade = Math.min(3, s.ace.grade + 1);
   // エースは球種(実数)が才能の壁に向かって伸びる。powは球種から再計算(実数主義)。
   // v150: エースの成長も4月一括から季節分割へ(4月は3月ぶんの1/12。残りは growSchoolSeason)
@@ -3191,7 +3221,7 @@ function populateGradeRoster(school, grade) {
     const isGenius = Math.random() < HM_GENIUS_BASE;
     if (isGenius) pot = clamp(pot + 12 + r(8), 60, 96);
     // 規格外才能(outlier): 怪物の中の特異点。発生率0.3%。100の壁を破って規格外能力に到達しうる素質。
-    const isOutlier = Math.random() < 0.003;
+    const isOutlier = Math.random() < HM_OUTLIER_BASE * HM_OUTLIER_KEEP; // v259 無名の逸材の分だけ。残りは名簿(hmOutlierKids)から各校へ
     if (isOutlier) pot = clamp(95 + r(11), 95, 105);
     const isP = pos === "投";
     // 怪物と原石でフラグを分ける(geniusは_forceGenius、gemは_forceGem)。両者は別物。
@@ -3216,10 +3246,12 @@ function populateGradeRoster(school, grade) {
   }
 }
 const HM_GENIUS_BASE = 0.008;
+const HM_OUTLIER_BASE = 0.003, HM_OUTLIER_KEEP = 1 / 3; // v259 規格外(素質95〜105)は新入生1人につき0.3%。うち KEEP の分だけ「無名の逸材」として各校の新入生に直接出る。残りは中学の時点で名が知られ、注目中学生の名簿(争奪戦)に載る(ユーザー決定)
 // v251 争奪戦で決まった中学生を、その校の選手として実体化する(4月の入学と、新しい世界の2・3年の種まきで共用)
 function hmMaterialize(school, k, grade) {
   const isP = k.pos === "投";
   if (k.genius) { if (isP) genPitcher._forceGenius = true; else genFielder._forceGenius = true; }
+  if (k.outlier) { if (isP) genPitcher._forceOutlier = true; else genFielder._forceOutlier = true; } // v259
   genFielder._capBias = k.capBias || 0; // v215 中学生の時に決まった伸びしろの種
   const seed = clamp(Math.round(k.quality), 30, 96);
   const p = isP ? genPitcher(grade, seed + 14) : genFielder(grade, seed, k.pos);
@@ -3490,14 +3522,8 @@ function buildCpuGameTeam(school, roundInfo) {
   if (!core.pitcher || core.lineup.length < 9) return buildCpuGameTeamDummy(school, roundInfo);
   // 打者: スタメン9枠の野手(DH含む、投手枠は除く)。lineupは{pl,pos}形式。
   const batters = core.lineup.filter((sl) => sl.pos !== "投").map((sl) => sl.pl);
-  // ユーザー要望(他校エース負荷): 登板回避なら2番手繰上げ、球威低下なら一時的に能力が落ちた状態で出てくる
-  const aStat = aceStatus(school);
-  let pitchers = core.pitchers.slice(0, 3);
-  if (aStat.out && pitchers.length > 1) { pitchers = pitchers.slice(1); }
-  const ace = pitchers[0];
-  if (!aStat.out && aStat.velDown > 0 && ace && ace.pit) { ace.pit.vel = Math.max(5, ace.pit.vel - aStat.velDown); ace._loadTired = true; }
-  // v255 連投の疲労は回戦ごとの加算(ri*13)をやめ、他校同士の試合と同じく「日数で回復・球数で疲れる」(cpuRestBeforeGame / finishGame の相手側)。季節負荷の上乗せは残す
-  if (roundInfo && roundInfo.ri > 0 && ace && aStat.load >= 7) ace.fatigue = clamp((ace.fatigue || 0) + aStat.load, 0, 88);
+  // v260 季節の負荷の上乗せ(登板回避・球威低下・疲労の加算)は廃止。肩肘の消耗(wear)は pitcherEff が自校と同じ式で見る(feedback 12/15 3 案A)
+  const pitchers = core.pitchers.slice(0, 3);
   // 守備力: スタメン各選手の守備位置別の実効守備から算出(相手の守備の堅さが個別に効く)。
   const fieldSum = core.lineup.reduce((a, sl) => sl.pos !== "投" && sl.pos !== "DH" ? a + fieldEffAt(sl.pl, sl.pos) : a, 0);
   const fieldN = core.lineup.filter((sl) => sl.pos !== "投" && sl.pos !== "DH").length || 1;
@@ -3507,7 +3533,7 @@ function buildCpuGameTeam(school, roundInfo) {
   const catcherCa = catcher ? catcher.pl.ca : Math.round(school.def != null ? school.def : 50); // v255 捕逸用
   // lineup: 正しい守備位置付きのスタメン({pl,pos})。createGameでFPOS機械割当の代わりに使う(守備位置の崩れ防止)。
   const lineup = core.lineup.filter((sl) => sl.pos !== "投");
-  return { school, batters, pitchers, fieldRating, catcherAr, catcherCa, lineup, aceOut: aStat.out ? core.pitchers[0] : null, aceTired: !aStat.out && aStat.velDown > 0 ? pitchers[0] : null };
+  return { school, batters, pitchers, fieldRating, catcherAr, catcherCa, lineup };
 }
 // 安全網: 実在選手が揃わない場合のダミーチーム(旧buildCpuGameTeam)。
 function buildCpuGameTeamDummy(school, roundInfo) {
@@ -3616,6 +3642,7 @@ function simAtBat(batter, pitcher, defField, pitches, atkPolicy, ctx, errMul) {
   const bigStage = !!(ctx && ((ctx.park && ctx.park.key === "koshien") || ctx.stage === "koshien"));
   if (bigStage && batter.traits?.includes("甲子園の申し子")) bEff += 6;
   if (bigStage && pitcher.traits?.includes("大舞台のエース")) pEff += 5;
+  if (bigStage && pitcher.traits?.includes("甲子園の鉄人")) pEff += 3; // v258
   // v162 魔物: 守る側の投手に重圧(球威・制球が鈍る)。受けやすさは心の強さと性格
   const press = ctx ? Math.max(0, pressureOf(ctx) - 1) : 0, pNerve = press > 0 ? nerve(pitcher) : 0; // 終盤の接戦だけでは魔物は出ない(1を超えた分だけ効く)
   if (press > 0) pEff -= press * 1.5 * pNerve;
@@ -3642,12 +3669,14 @@ function simAtBat(batter, pitcher, defField, pitches, atkPolicy, ctx, errMul) {
   const paMod = ctx && ctx._paMod; // v212 サイン: 強攻=長打狙いの型と同じ(安打−2%・本塁打1.5倍・三振+4%)、待て=四球1.6倍・安打−3%・見逃し三振+6%・球数+1
   if (paMod === "power") pHit -= 0.02;
   if (paMod === "wait") { pBB = Math.min(0.5, pBB * 1.6); pHit -= 0.03; }
+  if (ctx && ctx._alertBall) pBB = Math.min(0.5, pBB * 1.35); // v260 守備が盗塁・スクイズを警戒して外した球(ウエスト)の分、ボールが先行して四球が増える(仕掛けなければ打者の得)
   const x = Math.random();
   // 球数:制球(con)が高いほど少なく済む。基礎3〜5球、制球が低いと粘られる。
   const conv = pitcher.pit ? pitcher.pit.con : 45;
   let nPitch = 2 + r(3) - (conv >= 68 ? 1 : 0) + (conv < 38 ? 1 : 0); // 基礎2〜4球
   nPitch = clamp(nPitch, 1, 7);
   if (paMod === "wait") nPitch = clamp(nPitch + 1, 1, 7); // v212
+  if (ctx && ctx._alertBall) nPitch = clamp(nPitch + 1, 1, 7); // v260 外した1球
   if (x < pBB) return { res: "bb", nPitch: nPitch + 2 }; // 四球は球数を要する
   if (x < pBB + pHBP) return { res: "hbp", nPitch }; // v254 死球
   if (x < pBB + pHBP + pHit) {
@@ -3676,6 +3705,7 @@ function simAtBat(batter, pitcher, defField, pitches, atkPolicy, ctx, errMul) {
     }
     if (atkPolicy === "slug" || paMod === "power") pHR *= 1.5; // v212 強攻のサインも
     if (batter.traits?.includes("アーチスト")) pHR *= 1.35;
+    if (bigStage && batter.traits?.includes("聖地の一発")) pHR *= 1.25; // v258
     const y = Math.random();
     if (y < pHR) return { res: "hr", nPitch, dir, hard };
     // 長打(2b/3b):打球が強いほど、走力が高いほど。三塁打は俊足の引っ張りに出やすい。
@@ -3933,10 +3963,10 @@ function stealOdds(g, def, runnerPl) {
   for (let i = 0; i < 16; i++) if (simSteal({ runner: rp, catcher: dm["捕"], pitcher: dm["投"], cover: dm["遊"] }, rngOf(`odds-${runnerPl.id}-${def.curP.id}-${i}`)).ok) ok++;
   return ok / 16;
 }
-function trySteal(g, atk, def) {
+function trySteal(g, atk, def, pitchout) { // v260 pitchout=守備が盗塁警戒(ウエスト)を出していた
   const runner = g.bases[0];
   if (!runner || g.bases[1]) return null;
-  const st = physSteal(g, def, stealRunnerPl(runner));
+  const st = physSteal(g, def, stealRunnerPl(runner), pitchout);
   const close = Math.abs(st.margin) < 0.15;
   if (st.ok) {
     g.bases[0] = null; g.bases[st.wild ? 2 : 1] = runner;
@@ -3945,15 +3975,17 @@ function trySteal(g, atk, def) {
     return { ok: true, wild: st.wild, close, text: st.wild ? "盗塁成功、捕手の悪送球で三塁へ" : close ? "盗塁成功(際どいタイミング)" : "盗塁成功" };
   }
   g.bases[0] = null; g.outs++;
-  return { ok: false, close, text: close ? "盗塁失敗(際どいタイミングで盗塁死)" : "盗塁失敗(盗塁死)" };
+  return { ok: false, close, text: pitchout ? "盗塁失敗(ウエストで外され、盗塁死)" : close ? "盗塁失敗(際どいタイミングで盗塁死)" : "盗塁失敗(盗塁死)" };
 }
 
 // スクイズ(v153の処理をv158で関数に。手動=【采配】付き、自動=監督のサイン。自校もCPUも同じ)。ファウルで仕切り直しの時は null を返し、通常の打席へ
-function trySqueeze(g, atk, def, batter, manual) {
+function trySqueeze(g, atk, def, batter, manual, alert) { // v260 alert=守備がスクイズ警戒(外す)を出していた
   const tag = manual ? "【采配】" : "", who = manual ? "采配" : atk.label;
     // スクイズ(=成否はバント技術と相手内野守備、失敗は三塁走者憤死のリスク)
     // v153: バットに当てられるかは技術(確率)。当たった後(転がり・小飛球・守備・三塁走者の生還)は物理
-    const pContact = clamp(0.72 + ((batter.bu || 40) - 50) * 0.004, 0.45, 0.95);
+    // v260 警戒されていれば外される: 当てられる率が半分、空振り時の憤死 9割。警戒されていなければ空振りでも憤死は4割(前は一律7割)
+    const pContact = clamp(0.72 + ((batter.bu || 40) - 50) * 0.004, 0.45, 0.95) * (alert ? 0.5 : 1);
+    const pCaught = alert ? 0.9 : 0.4;
     const roll = Math.random();
     if (roll < pContact) {
       const q = buntQuality(batter);
@@ -3975,12 +4007,12 @@ function trySqueeze(g, atk, def, batter, manual) {
       pitchAdd(def, 2);
       atk.batIdx++;
       return { runs, ended: g.outs >= 3, done: true };
-    } else if (roll < pContact + (1 - pContact) * 0.7) {
+    } else if (roll < pContact + (1 - pContact) * pCaught) {
       // 失敗: 外されて三塁走者が三本間に倒れる
       g.outs++; g.bases[2] = null;
       g.lastPlay = `${batter.name}${gMark(batter.grade)} スクイズ失敗、三塁走者憤死`;
-      g.keyLog.push(`${g.inn}回 ${who}:スクイズ失敗…三塁走者が挟まれて憤死`);
-      paSnap(g, `${tag}スクイズ失敗!外されて三塁走者が憤死…`, "bad");
+      g.keyLog.push(`${g.inn}回 ${who}:スクイズ失敗…${alert ? "読まれていた。" : ""}三塁走者が挟まれて憤死`);
+      paSnap(g, `${tag}スクイズ失敗!${alert ? "警戒されていた。" : ""}外されて三塁走者が憤死…`, "bad");
       pitchAdd(def, 2);
       atk.batIdx++;
       return { runs: 0, ended: g.outs >= 3, done: true };
@@ -4018,6 +4050,7 @@ function traitMoment(batter, pitcher, g, res, pitches, isOut) {
     if (hb("代打の切り札") && batter._pinch) return { t: "代打の切り札", name: batter.name, side: "atk" };
     if (hb("勝負師") && risp) return { t: "勝負師", name: batter.name, side: "atk" };
     if (hb("甲子園の申し子") && big) return { t: "甲子園の申し子", name: batter.name, side: "atk" };
+    if (hr && hb("聖地の一発") && big) return { t: "聖地の一発", name: batter.name, side: "atk" }; // v258
     if (hr && hb("広角砲") && res.dir === 2) return { t: "広角砲", name: batter.name, side: "atk" };
     if (hr && hb("プルヒッター") && pull) return { t: "プルヒッター", name: batter.name, side: "atk" };
     if (hr && hb("アーチスト")) return { t: "アーチスト", name: batter.name, side: "atk" };
@@ -4026,6 +4059,7 @@ function traitMoment(batter, pitcher, g, res, pitches, isOut) {
   if (isOut && hb("勝負弱い") && risp) return { t: "勝負弱い", name: batter.name, side: "atk", neg: true };
   if (isOut || k) {
     if (hp("大舞台のエース") && big && risp) return { t: "大舞台のエース", name: pitcher.name, side: "def" };
+    if (hp("甲子園の鉄人") && big && risp) return { t: "甲子園の鉄人", name: pitcher.name, side: "def" }; // v258
     if (k && hp("ドクターK") && risp) return { t: "ドクターK", name: pitcher.name, side: "def" };
     if (hp("鉄腕") && pitches >= 90 && risp) return { t: "鉄腕", name: pitcher.name, side: "def" };
     if (hp("終盤に強い") && late && risp && close) return { t: "終盤に強い", name: pitcher.name, side: "def" };
@@ -4136,6 +4170,132 @@ function autoDefShift(g, def, atk, batter, style, u) {
   if (g.inn >= 7 && lead >= 0 && lead <= 2 && !g.bases[0] && !g.bases[1] && !g.bases[2] && br >= 62 && u < (slug ? 0.5 : 0.35)) return "deep"; // 走者なしの強打者: 長打だけ防ぐ
   return null;
 }
+// v260 読み合い(feedback 12/14・12/15): この場面で攻撃側が仕掛ける見込み。v158 の自動采配の条件と線をそのまま1か所に集めたもの。
+// 自動采配(processPA)・止まる条件(yomiSpot)・守備の警戒(autoAlert)の3つが同じ式を使う(自校もCPUも同じ)
+function attackLikelihood(g, atk, def, batter, atkPol) {
+  const lead = g.half === 0 ? g.scoreA - g.scoreB : g.scoreB - g.scoreA; // 攻撃側から見た点差
+  const br = batRating(batter), bu = batter.bu || 40;
+  const out = { steal: 0, stealGo: false, stealChance: 0, stealOdds: null, stealThr: null, endrun: 0, squeeze: 0, bunt: 0 };
+  if (g.bases[0] && !g.bases[1] && lead >= -3) {
+    const p = stealOdds(g, def, stealRunnerPl(g.bases[0]));
+    const thr = atkPol === "speed" ? 0.62 : atkPol === "aggressive" ? 0.7 : atkPol === "bunt" ? 0.78 : atkPol === "slug" ? 0.8 : 0.74;
+    const chance = atkPol === "speed" ? 0.55 : 0.4;
+    out.stealOdds = p; out.stealThr = thr; out.stealGo = p >= thr; out.stealChance = chance;
+    out.steal = p >= thr ? chance : clamp(chance * (1 - (thr - p) / 0.15), 0, chance); // 線より下でも近ければ「来るかもしれない」(守備側の読み用)
+  }
+  if (g.bases[0] && !g.bases[1] && g.outs < 2 && lead >= -3 && (batter.mt || 0) >= 58 && br < 72 && g.bases[0].pl.sp >= 45) {
+    out.endrun = atkPol === "speed" ? 0.2 : atkPol === "slug" ? 0.04 : atkPol === "bunt" ? 0.08 : 0.12;
+  }
+  if (g.bases[2] && g.outs < 2 && g.inn >= 7 && lead >= -1 && lead <= 0 && br < 56 && bu >= 40) {
+    out.squeeze = atkPol === "bunt" ? 0.45 : atkPol === "slug" ? 0.08 : atkPol === "aggressive" ? 0.1 : 0.25;
+  }
+  if ((g.bases[0] || g.bases[1]) && !g.bases[2] && g.outs < 2) {
+    const late = g.inn >= 7 && Math.abs(lead) <= 1;
+    const swing = atkPol === "aggressive" || atkPol === "slug";
+    const weakThr = atkPol === "bunt" ? 58 : swing ? 40 : 50, lateThr = atkPol === "bunt" ? 66 : swing ? 48 : 60;
+    const why = g.tiebreak ? "tb" : br < weakThr ? "weak" : late && br < lateThr ? "late" : null;
+    let buntRate = why === "tb" ? (atkPol === "bunt" ? 0.9 : swing ? 0.25 : 0.6) : why ? (atkPol === "bunt" ? 0.8 : swing ? 0.3 : 0.6) : 0;
+    if (g.outs === 1) buntRate *= 0.4; // 1死からは少なめ(無死が基本)
+    if (lead <= -3) buntRate *= 0.3;
+    if (bu < 30) buntRate *= 0.5; // バントが下手なら強攻寄り
+    out.bunt = buntRate; out.buntWhy = why; out.buntNear = !why && (Math.abs(br - weakThr) <= 8 || (late && Math.abs(br - lateThr) <= 8)); // 線の近く(止まる条件用)
+  }
+  return out;
+}
+// v260 守備側の警戒: 「自分がこの場面なら仕掛けるか」(attackLikelihood)に読みの癖(慎重1.6・普通1.0・強気0.5)を掛けて、一番匂う仕掛けを1つ警戒する。
+// 相手の方針は見えないので、相手がCPUなら監督の色(偵察で分かるのと同じ)、相手が自校なら今季の走る打線か(盗塁の記録)で見立てる。自校の守備(サインなし)も同じ式で、守備方針が倍率(攻めの守備1.3・長打警戒0.8)
+function autoAlert(g, def, atk, batter, u) {
+  if (!(g.bases[0] || g.bases[1] || g.bases[2]) || g.outs >= 3) return null;
+  let pol;
+  if (atk.isMe) { const sb = (atk.lineup || []).reduce((a, sl) => a + (sl.pl && sl.pl.tp ? sl.pl.tp.steal || 0 : 0), 0); pol = sb >= 8 ? "speed" : "balance"; }
+  else pol = mgrPolicy(atk.mgrStyle);
+  const lk = attackLikelihood(g, atk, def, batter, pol);
+  const mul = def.isMe ? ((g.opts && g.opts.defStyle) === "small" ? 1.3 : (g.opts && g.opts.defStyle) === "slug" ? 0.8 : 1.0) : (MGR_READ_MUL[def.mgrRead] != null ? MGR_READ_MUL[def.mgrRead] : 1.0);
+  const cands = [["steal", Math.max(lk.steal, lk.endrun)], ["squeeze", lk.squeeze], ["bunt", lk.bunt]].filter((c) => c[1] > 0).sort((a, b) => b[1] - a[1]);
+  if (!cands.length) return null;
+  return u < clamp(cands[0][1] * mul, 0, 0.9) ? cands[0][0] : null;
+}
+// v260 勝負所(止まる条件、案A): 攻撃=仕掛けの候補があって自動の判断が五分(盗塁は成功見込みが線の前後、バントは線の近くか迷う率、スクイズ・エンドランは条件に入った時)。
+// 守備=相手が仕掛けてくる見込みが五分(標準 0.2〜0.8、多め 0.1〜0.9)。返り値は理由の名前(なければ null)
+// v261 自校の攻撃で見えている相手の警戒(feedback 12/15b 3): バント警戒は守備位置で必ず見える。盗塁・スクイズの警戒は偵察 lv2 以上の「気配」(lv2 で7割・lv3 で9割の確かさ。
+// 外れは「ない気配を感じる」(警戒があった時の外れは見落とし=何も見えない)。札の気配の行と同じ乱数・同じ確かさなので、止まった時の札と食い違わない。返り値 "bunt"/"steal"/"squeeze"/null
+function visibleAlert(g, atk, def, lv) {
+  if (!atk.isMe) return null;
+  if (g._paShift === "bunt" && (g.bases[0] || g.bases[1]) && !g.bases[2] && g.outs < 2) return "bunt";
+  const r1 = g.bases[0], r2 = g.bases[1], r3 = g.bases[2];
+  if (lv < 2 || !((r1 && !r2) || r3)) return null;
+  const acc = lv >= 3 ? 0.9 : 0.7, u = rngOf(`${g.inn}-${g.half}-${atk.batIdx}-${g.outs}-kehai`)();
+  const actual = g._paAlert === "steal" || g._paAlert === "squeeze" ? g._paAlert : null;
+  if (u < acc) return actual;
+  return actual ? null : (r3 ? "squeeze" : "steal");
+}
+// v261 止まる勝負所は「相手の警戒(気配・守備位置)が見えている時」だけ(feedback 12/15b 3。読む材料のない停止をなくす)。守備側の勝負所の停止はなし(決着の打席と助言は別に止まる)。
+// 多め(more)は v260 案A の「自動の判断が五分の場面」も残す
+function yomiSpot(g, atk, def, more, lv) {
+  const nb = batterAt(atk, atk.batIdx);
+  if (atk.isMe) {
+    const va = visibleAlert(g, atk, def, lv);
+    if (va) return "alert-" + va;
+    if (!more) return null;
+    const lk = attackLikelihood(g, atk, def, nb, (g.opts && g.opts.atkPolicy) || "balance");
+    const band = 0.2;
+    if (lk.stealOdds != null && Math.abs(lk.stealOdds - lk.stealThr) <= band) return "steal";
+    if (lk.squeeze > 0) return "squeeze";
+    if (lk.endrun > 0 && (nb.mt || 0) >= 58) return "endrun";
+    if ((lk.bunt >= 0.25 && lk.bunt <= 0.75) || (lk.buntNear && g.outs === 0)) return "bunt"; // 送る率が五分(1死で2割台に落ちる時や、小技方針の8割は迷わない)
+    return null;
+  }
+  if (!more) return null;
+  const lk = attackLikelihood(g, atk, def, nb, mgrPolicy(atk.mgrStyle));
+  for (const k of ["steal", "squeeze", "bunt"]) if (lk[k] >= 0.1 && lk[k] <= 0.9) return "def-" + k;
+  return null;
+}
+// v260 札の材料(言葉。文言は案=ユーザーの領域。feedback 12/14 4)。偵察の深さ(lv 0〜3)で出る量が変わる。
+// いつでも出る=見れば分かること(守備位置・球数と疲れ・走者の足・打者のバント)。lv1=監督の癖・制球の荒れ。lv2=捕手の肩・守備の穴・気配(相手の実際の警戒。lv2 で7割・lv3 で9割の確かさ、lv1 以下は出ない)
+const ALERT_TEXT = { steal: "相手は走らせない構え", squeeze: "相手はスクイズを警戒している気配", none: "相手に警戒の気配はない" };
+function yomiLines(g, atk, def, lv) {
+  const L = [];
+  const nb = batterAt(atk, atk.batIdx);
+  const r1 = g.bases[0], r2 = g.bases[1], r3 = g.bases[2];
+  if (atk.isMe) {
+    if (g._paShift) L.push(`相手は${SHIFT_NAME[g._paShift]}`);
+    const pc = curPitches(def), f = def.curP ? def.curP.fatigue || 0 : 0;
+    if (pc >= 90 || f >= 55) L.push("投手は球数が嵩み、疲れが見える"); else if (pc < 40 && f < 30) L.push("投手はまだ元気");
+    if (r1 && !r2) { const sp = r1.pl.sp || 50; if (sp >= 70) L.push(`走者${r1.pl.name}は足が速い`); else if (sp < 45) L.push(`走者${r1.pl.name}は足が遅い`); }
+    if ((r1 || r2 || r3) && g.outs < 2) { const bu = nb.bu || 40; if (bu >= 65) L.push(`打者${nb.name}はバントが得意`); else if (bu < 35) L.push(`打者${nb.name}はバントが苦手`); }
+    if (lv >= 1) {
+      if (def.mgrRead === "careful") L.push("相手の監督は慎重。警戒は多い"); else if (def.mgrRead === "bold") L.push("相手の監督は強気。仕掛けは通りやすい");
+      if (def.curP && def.curP.pit && def.curP.pit.con < 45) L.push("投手は制球が荒れ気味");
+    }
+    if (lv >= 2) {
+      if (r1) { const ar = sideCatcherAr(def); if (ar >= 70) L.push("捕手の肩は強い"); else if (ar < 50) L.push("捕手の肩は弱い"); }
+      const hole = (def.lineup || []).filter((sl) => ["一", "二", "三", "遊"].includes(sl.pos)).map((sl) => ({ sl, v: fieldEffAt(sl.pl, sl.pos) })).sort((a, b) => a.v - b.v)[0];
+      if (hole && hole.v < 45) L.push(`${hole.sl.pos === "遊" ? "遊撃" : hole.sl.pos + "塁"}の守備に穴`);
+      if ((r1 && !r2) || r3) { // v261 気配は visibleAlert と同じ(止まる条件と食い違わない)。バント警戒は守備位置で見えている
+        const va = visibleAlert(g, atk, def, lv);
+        if (va === "steal" || va === "squeeze") L.push(ALERT_TEXT[va]);
+        else if (!g._paAlert || g._paAlert === "bunt") { const u = rngOf(`${g.inn}-${g.half}-${atk.batIdx}-${g.outs}-kehai`)(); if (u < (lv >= 3 ? 0.9 : 0.7)) L.push(ALERT_TEXT.none); } // 警戒なしを正しく見抜いた時だけ「気配はない」。見落とし(警戒があるのに外れ)は何も言わない
+      }
+    }
+    if (!L.length && lv <= 0) L.push("相手のことは分からない(偵察なし)");
+  } else {
+    if (lv >= 1) {
+      if (atk.mgrStyle === "small" && r3 && g.outs < 2 && g.inn >= 7) L.push("相手の監督はこの場面でスクイズを使う");
+      else if (atk.mgrStyle === "small" && (r1 || r2) && g.outs < 2) L.push("相手は送りバントが多い監督");
+      else if (atk.mgrStyle === "speed" && r1) L.push("相手は機動力を使う監督");
+      else if (atk.mgrStyle === "slug") L.push("相手は小技より強打の監督");
+    }
+    if (lv >= 2) {
+      const sb = (atk.lineup || []).reduce((a, sl) => a + (sl.pl && sl.pl.tp ? sl.pl.tp.steal || 0 : 0), 0);
+      if (r1 && sb >= 5) L.push("相手は走る打線(今季の盗塁の記録あり)");
+      if (r1 && (r1.pl.sp || 0) >= 70) L.push("一塁走者は足が速い");
+      if ((nb.bu || 0) >= 65 && (r1 || r2 || r3) && g.outs < 2) L.push("打者はバントがうまい");
+      if (batRating(nb) >= 70) L.push("打者は打力がある。歩かせる手も");
+    }
+    if (!L.length) L.push(lv <= 1 ? "相手の手の内はよく分からない" : "相手に仕掛けの気配はない");
+  }
+  return L.slice(0, 3);
+}
 // 球場(v155)。広さ(両翼・左右中間・中堅・フェンス高さ)は物理エンジンの PARK_SPECS。名前は架空。県の球場はメイン1+小さめ2
 const PARK_INFO = {
   koshien: { name: "甲子園球場", turf: "内野土・外野天然芝" },
@@ -4182,9 +4342,9 @@ function physErr(g, atk, def, batter) {
   return findErrPlay(st, physSeed(g, atk)) || physPlay(g, atk, def, batter, "IH", null);
 }
 // 二盗を物理で解く(投球→捕手の送球 vs 走者のスタート→到達)
-function physSteal(g, def, runnerPl) {
+function physSteal(g, def, runnerPl, pitchout) {
   const dm = physDefMap(def);
-  return simSteal({ runner: physPlayer(runnerPl), catcher: dm["捕"], pitcher: dm["投"], cover: dm["遊"] }, rngOf(`${g.inn}-${g.half}-steal-${Math.floor(Math.random() * 1e9)}`));
+  return simSteal({ runner: physPlayer(runnerPl), catcher: dm["捕"], pitcher: dm["投"], cover: dm["遊"], pitchout: !!pitchout }, rngOf(`${g.inn}-${g.half}-steal-${Math.floor(Math.random() * 1e9)}`));
 }
 // 打席の結果(kind)に合う打球を物理で探し、走者・野手の動きまで解いて返す
 function physPlay(g, atk, def, batter, kind, opt) {
@@ -4254,6 +4414,9 @@ function processPA(g, atk, def, opts) {
   const wasRISP = !!(g.bases[1] || g.bases[2]); // この打席開始時に得点圏(二塁or三塁)に走者がいたか
   // ── 手動采配指示(ユーザー要望: 打席前停止で選んだ指示をこの打席で消費) ──
   const tac = g._tactic; g._tactic = null;
+  // v260 読み合い: 守備側の警戒(steal=ウエスト / squeeze=外す / bunt=バント警戒の守備位置)。自動(autoAlert)か守備側のサインで決まり、この打席だけ効く
+  const alertNow = (g._paAlert === "steal" || g._paAlert === "squeeze") ? g._paAlert : (g._paShift === "bunt" ? "bunt" : null);
+  g._alertNow = alertNow; g._alertBall = false;
   g._paMod = atk.isMe && (tac === "power" || tac === "wait") ? tac : null; // v212 強攻(一発狙い)・待て(球を見る)。simAtBat が読む
   if (g._paMod) { g.keyLog.push(`${g.inn}回 采配:${tac === "power" ? "強攻" : "待て"}のサイン`); paSnap(g, `【采配】${tac === "power" ? "強攻のサイン。思い切って振っていく" : "待てのサイン。球をよく見ていく"}`, "pa"); }
   const infDefNow = typeof defField === "number" ? defField : 50;
@@ -4278,6 +4441,18 @@ function processPA(g, atk, def, opts) {
     atk.batIdx++;
     return { runs: iwRuns, ended: false };
   }
+  if ((tac === "stealAlert" || tac === "squeezeAlert") && !atk.isMe) { // v260 盗塁警戒(ウエスト)・スクイズ警戒(外す)。この打席だけ
+    g._paAlert = tac === "stealAlert" ? "steal" : "squeeze";
+    g.keyLog.push(`${g.inn}回${g.half ? "裏" : "表"} ${tac === "stealAlert" ? "盗塁警戒(ウエスト)" : "スクイズ警戒"}のサイン`);
+    paSnap(g, tac === "stealAlert" ? "🛡 盗塁警戒。外して走者を刺しにいくが、ボールが先行する" : "🛡 スクイズ警戒。外して三塁走者を刺しにいくが、ボールが先行する", "inn");
+  }
+  if (tac === "normalShift" && !atk.isMe) { // v261 手動の守備位置を解いて通常の守り(状況に応じた自動の守備位置)に戻す(feedback 12/15b 2)
+    g._shift = null; g._shiftIH = null;
+    const sit = autoDefShift(g, def, atk, batter, (g.opts && g.opts.defStyle) || "balance", rngOf(`${g.inn}-${g.half}-${def.label}-shift`)());
+    g._paShift = g._paAlert === "bunt" && sit !== "bunt" ? "bunt" : sit; g._paDefPos = physDefPos(g._paShift, pullShiftDx(batter));
+    g.keyLog.push(`${g.inn}回${g.half ? "裏" : "表"} 守備位置を通常に戻す`);
+    paSnap(g, `🛡 通常の守りに戻す${g._paShift ? `(${SHIFT_NAME[g._paShift]}は自動の判断)` : ""}`, "inn");
+  }
   if ((tac === "infieldIn" || tac === "dpShift" || tac === "buntShift" || tac === "backShift" || tac === "deepShift") && !atk.isMe) {
     // 守備シフト(ユーザー要望): この半イニング持続。in=前進 / dp=中間(併殺狙い) / bunt=バント警戒 / back=後退(v159) / deep=長打警戒(v159)
     g._shift = tac === "infieldIn" ? "in" : tac === "dpShift" ? "dp" : tac === "buntShift" ? "bunt" : tac === "backShift" ? "back" : "deep";
@@ -4291,6 +4466,8 @@ function processPA(g, atk, def, opts) {
     g.keyLog.push(`${g.inn}回${g.half ? "裏" : "表"} ${msg.slice(2, msg.indexOf("。"))}を敷く`);
     paSnap(g, msg, "inn");
   }
+  if (!atk.isMe && (tac === "stealAlert" || tac === "squeezeAlert")) { g._alertNow = g._paAlert; } // 今出したサインを反映
+  const alertEff = g._alertNow;
   if (tac === "bunt" && atk.isMe && (g.bases[0] || g.bases[1]) && g.outs < 2) {
     // 手動送りバント(=強制実行。自動と違い打力制限なし)
     const bres = tryBunt(g, atk, def, batter);
@@ -4301,63 +4478,50 @@ function processPA(g, atk, def, opts) {
     return { runs: bres.runs, ended: g.outs >= 3 };
   }
   if (tac === "squeeze" && atk.isMe && g.bases[2] && g.outs < 2) {
-    const sq = trySqueeze(g, atk, def, batter, true);
+    const sq = trySqueeze(g, atk, def, batter, true, alertEff === "squeeze");
     if (sq) return sq;
   }
   if (tac === "steal" && atk.isMe && g.bases[0] && !g.bases[1]) {
     // 手動盗塁(=強制スタート)
-    const st = trySteal(g, atk, def);
+    const st = trySteal(g, atk, def, alertEff === "steal");
     if (st) { g.keyLog.push(`${g.inn}回 采配:盗塁${st.ok ? "成功" : "死…"}`); paSnap(g, `【采配】${st.text}`, st.ok ? "good" : "bad"); }
     if (st && !st.ok && g.outs >= 3) return { runs: 0, ended: true };
   }
   // ── 自動采配(v158: EVベース。自校の方針/CPU監督の型は「どこまで仕掛けるか」の閾値を動かすだけで、判断の式は同じ) ──
-  const atkPol = atk.isMe ? opts.atkPolicy : (atk.mgrStyle === "small" ? "bunt" : atk.mgrStyle === "slug" ? "slug" : atk.mgrStyle === "speed" ? "speed" : "balance");
-  const lead = g.half === 0 ? g.scoreA - g.scoreB : g.scoreB - g.scoreA; // 攻撃側から見た点差
-  const br = batRating(batter), bu = batter.bu || 40;
-  const manualOff = atk.isMe && (tac === "bunt" || tac === "steal" || tac === "squeeze" || tac === "endrun"); // 手動の指示が出ている打席は自動で重ねない
+  // v260 仕掛けの見込みは attackLikelihood に一本化(止まる条件・相手の警戒の読みも同じ式を使う)
+  const atkPol = atk.isMe ? opts.atkPolicy : mgrPolicy(atk.mgrStyle);
+  const manualOff = atk.isMe && (tac === "bunt" || tac === "steal" || tac === "squeeze" || tac === "endrun" || tac === "power" || tac === "wait"); // 手動の指示が出ている打席は自動で重ねない。v261 強攻・待ても「この打席は小技なし」(feedback 12/15b 1)
+  const lk = attackLikelihood(g, atk, def, batter, atkPol);
+  // v260 相手の警戒が見えたら引っ込める(読みの癖: 慎重8割・普通5割・強気2割。自校の自動采配は普通と同じ)。サインを出した時(手動)は引っ込めない=ユーザーの読み
+  const cancelP = atk.isMe ? MGR_READ_CANCEL.normal : (MGR_READ_CANCEL[atk.mgrRead] != null ? MGR_READ_CANCEL[atk.mgrRead] : 0.5);
+  const seen = (k) => alertEff === k && Math.random() < cancelP;
   let hitAndRun = tac === "endrun" && atk.isMe && g.bases[0] && g.outs < 2;
   if (hitAndRun) { g.keyLog.push(`${g.inn}回 采配:エンドランを仕掛ける`); paSnap(g, `【采配】エンドラン!走者がスタートを切る`, "pa"); }
   // 盗塁: 成功見込み(物理)が閾値以上なら走る。閾値は方針で動く(目安は75%前後)。大差で負けていれば走者を減らさない。走れる球(カウント・牽制)が来る機会は打席の一部
-  if (!manualOff && g.bases[0] && !g.bases[1] && lead >= -3) {
-    const p = stealOdds(g, def, stealRunnerPl(g.bases[0]));
-    const thr = atkPol === "speed" ? 0.62 : atkPol === "aggressive" ? 0.7 : atkPol === "bunt" ? 0.78 : atkPol === "slug" ? 0.8 : 0.74;
-    const chance = atkPol === "speed" ? 0.55 : 0.4;
-    if (p >= thr && Math.random() < chance) {
-      const st = trySteal(g, atk, def);
-      if (st && !st.ok && g.outs >= 3) return { runs: 0, ended: true };
-      if (st) { g.keyLog.push(`${g.inn}回${g.half ? "裏" : "表"} ${atk.label}:盗塁${st.ok ? "成功" : "死…"}`); paSnap(g, st.text, st.ok ? "good" : "bad"); }
-    }
+  if (!manualOff && lk.stealGo && !seen("steal") && Math.random() < lk.stealChance) {
+    const st = trySteal(g, atk, def, alertEff === "steal");
+    if (st && !st.ok && g.outs >= 3) return { runs: 0, ended: true };
+    if (st) { g.keyLog.push(`${g.inn}回${g.half ? "裏" : "表"} ${atk.label}:盗塁${st.ok ? "成功" : "死…"}`); paSnap(g, st.text, st.ok ? "good" : "bad"); }
   }
   // エンドラン: ミートの高い打者(大砲ではない)×走れる走者、一塁だけ・2死未満
-  if (!manualOff && !hitAndRun && g.bases[0] && !g.bases[1] && g.outs < 2 && lead >= -3 && (batter.mt || 0) >= 58 && br < 72 && g.bases[0].pl.sp >= 45) {
-    const rate = atkPol === "speed" ? 0.2 : atkPol === "slug" ? 0.04 : atkPol === "bunt" ? 0.08 : 0.12;
-    if (Math.random() < rate) { hitAndRun = true; g.keyLog.push(`${g.inn}回${g.half ? "裏" : "表"} ${atk.label}:エンドランのサイン`); paSnap(g, `${atk.label}はエンドランのサイン。走者がスタートを切る`, "pa"); }
+  if (!manualOff && !hitAndRun && lk.endrun > 0 && !seen("steal") && Math.random() < lk.endrun) {
+    hitAndRun = true; g.keyLog.push(`${g.inn}回${g.half ? "裏" : "表"} ${atk.label}:エンドランのサイン`); paSnap(g, `${atk.label}はエンドランのサイン。走者がスタートを切る`, "pa");
   }
   // スクイズ: 終盤の同点〜1点差で三塁走者、打者は打力が低くバントはできる
-  if (!manualOff && !hitAndRun && g.bases[2] && g.outs < 2 && g.inn >= 7 && lead >= -1 && lead <= 0 && br < 56 && bu >= 40) {
-    const rate = atkPol === "bunt" ? 0.45 : atkPol === "slug" ? 0.08 : atkPol === "aggressive" ? 0.1 : 0.25;
-    if (Math.random() < rate) { const sq = trySqueeze(g, atk, def, batter, false); if (sq) return sq; }
+  if (!manualOff && !hitAndRun && lk.squeeze > 0 && !seen("squeeze") && Math.random() < lk.squeeze) {
+    const sq = trySqueeze(g, atk, def, batter, false, alertEff === "squeeze"); if (sq) return sq;
   }
   // 送りバント: 1点の重みが大きい時(タイブレーク・終盤接戦)か、打たせても期待できない打者。3点差以上のビハインドでは打たせる
-  const buntable = !manualOff && !hitAndRun && (g.bases[0] || g.bases[1]) && !g.bases[2] && g.outs < 2;
-  if (buntable) {
-    const late = g.inn >= 7 && Math.abs(lead) <= 1;
-    const swing = atkPol === "aggressive" || atkPol === "slug";
-    const weakThr = atkPol === "bunt" ? 58 : swing ? 40 : 50, lateThr = atkPol === "bunt" ? 66 : swing ? 48 : 60;
-    const why = g.tiebreak ? "tb" : br < weakThr ? "weak" : late && br < lateThr ? "late" : null;
-    let buntRate = why === "tb" ? (atkPol === "bunt" ? 0.9 : swing ? 0.25 : 0.6) : why ? (atkPol === "bunt" ? 0.8 : swing ? 0.3 : 0.6) : 0;
-    if (g.outs === 1) buntRate *= 0.4; // 1死からは少なめ(無死が基本)
-    if (lead <= -3) buntRate *= 0.3;
-    if (bu < 30) buntRate *= 0.5; // バントが下手なら強攻寄り
-    if (Math.random() < buntRate) {
-      const bres = tryBunt(g, atk, def, batter);
-      pitchAdd(def, 2);
-      if (bres.runs) { g.keyLog.push(`${g.inn}回 ${atk.label}:送りバントが決まり${bres.runs}点`); }
-      paSnap(g, `${batter.name}${gMark(batter.grade)} ${bres.text}${bres.runs ? `、${bres.runs}点!` : ""}`, bres.runs ? "score" : "pa", physBallSvg(bres.play));
-      atk.batIdx++;
-      return { runs: bres.runs, ended: g.outs >= 3 };
-    }
+  if (!manualOff && !hitAndRun && lk.bunt > 0 && !seen("bunt") && Math.random() < lk.bunt) {
+    const bres = tryBunt(g, atk, def, batter);
+    pitchAdd(def, 2);
+    if (bres.runs) { g.keyLog.push(`${g.inn}回 ${atk.label}:送りバントが決まり${bres.runs}点`); }
+    paSnap(g, `${batter.name}${gMark(batter.grade)} ${bres.text}${bres.runs ? `、${bres.runs}点!` : ""}`, bres.runs ? "score" : "pa", physBallSvg(bres.play));
+    atk.batIdx++;
+    return { runs: bres.runs, ended: g.outs >= 3 };
   }
+  // v260 警戒(ウエスト)が出ていて仕掛けなかった: 外した球の分ボールが先行する(simAtBat が ctx._alertBall を読む)
+  if ((alertEff === "steal" || alertEff === "squeeze") && !hitAndRun) g._alertBall = true;
   if (g.bases.some(Boolean)) { // v255 暴投・捕逸(走者がいる時だけ。理由=投手の制球・疲れ・重圧、捕手の捕球)
     const od = wildPitchOdds(def.curP, curPitches(def), sideCatcherCa(def), g), u = Math.random();
     const kind = u < od.wp ? "暴投" : u < od.wp + od.pb ? "捕逸" : null;
@@ -4391,7 +4555,7 @@ function processPA(g, atk, def, opts) {
     if (hitAndRun && g.bases[0] && g.outs < 3) {
       const rn = g.bases[0];
       const rsp = stealRunnerPl(rn).sp + (rn.pl.traits?.includes("走塁巧者") ? 5 : 0); // v222 韋駄天・走塁巧者はエンドランの空振り時も助かりやすい(盗塁と同じ足)
-      const pEr = clamp(0.34 + rsp * 0.005 - sideCatcherAr(def) * 0.0035, 0.15, 0.8);
+      const pEr = clamp(0.34 + rsp * 0.005 - sideCatcherAr(def) * 0.0035 - (g._alertNow === "steal" ? 0.25 : 0), 0.1, 0.8); // v260 盗塁警戒(ウエスト)に引っかかれば刺されやすい
       if (Math.random() < pEr) { g.bases[1] = rn; g.bases[0] = null; paSnap(g, `三振…だが走者は二盗成功`, "pa"); }
       else { g.outs++; g.bases[0] = null; g.keyLog.push(`${g.inn}回 エンドラン失敗、三振ゲッツー…`); paSnap(g, `【采配】エンドラン裏目!三振ゲッツー…`, "bad"); }
     }
@@ -4513,7 +4677,7 @@ function createGame({ mySideDef, cpuTeam, meIsHome, coldOn, opts, important, par
   const cpuSide = makeSide(false,
     cpuTeam.lineup ? cpuTeam.lineup.map((sl) => ({ pl: sl.pl, pos: sl.pos === "DH" ? "右" : sl.pos })) : cpuTeam.batters.map((b, i) => ({ pl: b, pos: FPOS[i % 8] })),
     cpuTeam.pitchers, true, null, cpuTeam.school.name, cpuTeam.fieldRating, cpuTeam.catcherAr);
-  if (cpuMgr) cpuSide.mgrStyle = cpuMgr.style; // CPU監督の個性(=采配AIの重み付け)
+  if (cpuMgr) { cpuSide.mgrStyle = cpuMgr.style; cpuSide.mgrRead = cpuMgr.read; } // CPU監督の個性(=采配AIの重み付け)。v260 読みの癖
   cpuSide.catcherCa = cpuTeam.catcherCa != null ? cpuTeam.catcherCa : cpuTeam.catcherAr; // v255 捕逸用
   const A = meIsHome ? cpuSide : mySideDef;
   const B = meIsHome ? mySideDef : cpuSide;
@@ -4728,7 +4892,8 @@ function stepGame(g, decision) {
       // v162 魔物: 守る側に重圧がかかる回は、始まりに一度だけ知らせる(理由つき)
       if (pressureOf(g) >= 1.5 && !(g._pressMsg || (g._pressMsg = {}))[def.label]) { g._pressMsg[def.label] = true; paSnap(g, `👹 ${def.label}に重圧がかかる(${pressureWhy(g).join("・")})`, "inn"); } // 片側につき試合で一度
       // 守備固め確認(自軍守備・7回以降・1-3点リード)
-      if (def.isMe && g.inn >= 7 && myLead(g) >= 1 && myLead(g) <= 3 && g.flags.pdDone < 1 && canPrompt()) {
+      const pdPol = (g.opts && g.opts.pd) || "標準"; // v260 守備固めの方針: 積極的=6回から・4点差まで・2回まで / 標準=7回・3点差・1回 / 慎重=8回・2点差・1回
+      if (def.isMe && g.inn >= (pdPol === "積極的" ? 6 : pdPol === "慎重" ? 8 : 7) && myLead(g) >= 1 && myLead(g) <= (pdPol === "積極的" ? 4 : pdPol === "慎重" ? 2 : 3) && g.flags.pdDone < (pdPol === "積極的" ? 2 : 1) && canPrompt()) {
         const weak = def.lineup.map((sl, i) => ({ sl, i })).filter(({ sl }) => sl.pos !== "DH" && sl.pos !== "投" && fieldEffAt(sl.pl, sl.pos) < 48);
         const subs = (g.benchPool || []).filter((b) => weak.some(({ sl }) => aptOf(b, sl.pos) >= 2 && fieldEffAt(b, sl.pos) > 55));
         if (weak.length && subs.length) {
@@ -4779,12 +4944,13 @@ function stepGame(g, decision) {
       }
     }
     // 自軍攻撃:代打確認
-    if (atk.isMe && g.inn >= 7 && g.flags.phDone < 1 && canPrompt()) {
+    const phPol = (g.opts && g.opts.ph) || "標準"; // v260 代打の方針: 積極的=6回から・打力52未満・差6以上・2回まで / 標準=7回・46・10・1回 / 慎重=8回・40・14・1回
+    if (atk.isMe && g.inn >= (phPol === "積極的" ? 6 : phPol === "慎重" ? 8 : 7) && g.flags.phDone < (phPol === "積極的" ? 2 : 1) && canPrompt()) {
       const idx = atk.batIdx % 9;
       const slot = atk.lineup[idx];
       const risp = g.bases[1] || g.bases[2];
-      if (slot.pos !== "投" && risp && batRating(slot.pl) < 46) {
-        const subs = (g.benchPool || []).filter((b) => batRating(b) > batRating(slot.pl) + 10).sort((a, b) => (b.traits?.includes("代打の切り札") ? 99 : 0) + batRating(b) - (a.traits?.includes("代打の切り札") ? 99 : 0) - batRating(a)).slice(0, 3);
+      if (slot.pos !== "投" && risp && batRating(slot.pl) < (phPol === "積極的" ? 52 : phPol === "慎重" ? 40 : 46)) {
+        const subs = (g.benchPool || []).filter((b) => batRating(b) > batRating(slot.pl) + (phPol === "積極的" ? 6 : phPol === "慎重" ? 14 : 10)).sort((a, b) => (b.traits?.includes("代打の切り札") ? 99 : 0) + batRating(b) - (a.traits?.includes("代打の切り札") ? 99 : 0) - batRating(a)).slice(0, 3);
         if (subs.length) {
           g.promptCount++; g.flags.phDone++;
           g._hintNote = `得点圏のチャンスで${slot.pl.name}(打力${rankFine(Math.round(batRating(slot.pl)))})に打席。代打は「代打」から(守備力は落ちる)`;
@@ -4799,9 +4965,13 @@ function stepGame(g, decision) {
       const defStyle = def.isMe ? (g.opts && g.opts.defStyle) || "balance" : def.mgrStyle || "balance";
       const sit = manualShift || autoDefShift(g, def, atk, nb, defStyle, rngOf(`${ihK}-${def.label}-shift`)());
       g._paShift = sit; g._paDefPos = physDefPos(sit, pullShiftDx(nb));
-      const msgKey = `${ihK}:${sit || ""}`;
-      if (sit && !manualShift && g._paShiftMsg !== msgKey) { // 守備位置が変わった時だけ知らせる
-        const nm = SHIFT_NAME[sit];
+      // v260 警戒(この打席だけ)。守備側のサイン(stealAlert/squeezeAlert)は processPA で上書きされる。バント警戒は守備位置に出る(見れば分かる)
+      const al = autoAlert(g, def, atk, nb, rngOf(`${ihK}-${def.label}-alert-${atk.batIdx}-${g.outs}`)());
+      g._paAlert = al;
+      if (al === "bunt" && !manualShift && sit !== "bunt") { g._paShift = "bunt"; g._paDefPos = physDefPos("bunt", pullShiftDx(nb)); }
+      const msgKey = `${ihK}:${g._paShift || ""}`;
+      if (g._paShift && !manualShift && g._paShiftMsg !== msgKey) { // 守備位置が変わった時だけ知らせる
+        const nm = SHIFT_NAME[g._paShift];
         if (!def.isMe) g.keyLog.push(`${g.inn}回${g.half ? "裏" : "表"} 相手が${nm}を敷く`);
         paSnap(g, def.isMe ? `🛡 ${nm}(自動)` : `🛡 相手は${nm}`, "inn");
       }
@@ -4819,22 +4989,20 @@ function stepGame(g, decision) {
         return g;
       }
       if (g._lastPauseKey !== paKey) {
-        // v235 止まる場面(ユーザー決定 feedback 2026-12-08 B7): 普段は流し、止めるのは次の時だけ
-        //  5回から: 得点圏に走者 / 7回から: 走者一塁以上 / 9回から: その回で終わりうる時は走者なし・無死でも止まる
-        //  (9回以降の裏は必ず。表は先攻が負けか同点なら必ず、先攻リードなら走者一塁以上) / 4回までは止まらない
-        //  コールド圏(5回10点・7回7点)も「その回で終わりうる」扱い。延長(タイブレーク)は走者がいるので自然に止まる
-        // 設定(g.pauseCutoff): all=この決まりどおり / mid=5回からの決まりを7回から / late=7回からの決まりを9回から / off=止めない
+        // v260 止まる場面は「勝負所」だけ(ユーザー決定 feedback 12/15 案A。v235 の「5回から得点圏・7回から走者あり」は置き換え)
+        //  (a) 決着のかかる打席(9回以降・コールド圏で、その回で終わりうる時。裏は必ず、表は先攻が負けか同点なら)
+        //  (b) 5回以降、自校の攻撃で相手の警戒(気配・守備位置)が見えている時(yomiSpot→visibleAlert。v261 feedback 12/15b 3)。多めは v260 案A の「自動の判断が五分の場面」も
+        //  (c) 継投・代打・代走・守備固めの助言(_hintNote)がある時。1〜4回は (a)(c) 以外で止まらない
+        // 設定(g.pauseCutoff): more=多め(五分の幅を広く) / all=標準 / mid・late=少なめ((a)(c)だけ) / off=止めない
         const coldZone = coldReach(g) || coldOneSwing(g) > 0; // v254 一発で成立する場面も「その回で終わりうる」扱い
-        const risp = !!(g.bases[1] || g.bases[2]);
-        const anyRunner = !!(g.bases[0] || risp);
         const cutoff = g.pauseCutoff || "all";
-        const shift = cutoff === "mid" ? 2 : cutoff === "late" ? 4 : 0;
+        const shift = 0; // v260 回のずらしは廃止(同じ場面で2度止めない決まりの境目は7回のまま)
         const endable = (g.inn >= 9 || coldZone) && (g.half === 1 || g.scoreA <= g.scoreB); // この回で試合が終わりうる: 裏は必ず。表は先攻が負けか同点なら
         let stop = false;
         if (cutoff !== "off") {
           if (endable) stop = true;
-          else if (g.inn >= 7 + shift) stop = anyRunner;
-          else if (g.inn >= 5 + shift) stop = risp;
+          else if (g.inn >= 5 && (cutoff === "more" || cutoff === "all")) { g._yomiWhy = yomiSpot(g, atk, def, cutoff === "more", g.oppLv != null ? g.oppLv : 3); stop = !!g._yomiWhy; } // v261 標準=警戒が見えている時だけ、多め=五分の場面も
+          if (!stop && g._hintNote) stop = true;
         }
         // 5〜6回は同じ場面で何度も止めない: その半イニングで得点圏になった最初の打席と、走者が三塁に進んだ最初の打席だけ(7回以降は毎打席)
         const ihKey = `${g.inn}-${g.half}`, sitKey = `${g.outs}|${g.bases.map((b) => (b ? 1 : 0)).join("")}|${g.scoreA - g.scoreB}`; // v255 アウト・走者の位置・点差のどれかが変われば同じ半イニングでもまた止める(feedback e 2)
@@ -4880,8 +5048,9 @@ function stepGame(g, decision) {
       }
     }
     // 代走確認(自軍攻撃・7回以降・接戦・鈍足走者)
-    if (atk.isMe && g.inn >= 7 && g.outs < 3 && Math.abs(myLead(g)) <= 1 && g.flags.prDone < 1 && canPrompt()) {
-      const slow = [0, 1].find((i) => g.bases[i] && g.bases[i].pl.sp < 45);
+    const prPol = (g.opts && g.opts.pr) || "標準"; // v260 代走の方針: 積極的=6回から・2点差以内・走力50未満・2回まで / 標準=7回・1点差・45・1回 / 慎重=8回・1点差・40・1回
+    if (atk.isMe && g.inn >= (prPol === "積極的" ? 6 : prPol === "慎重" ? 8 : 7) && g.outs < 3 && Math.abs(myLead(g)) <= (prPol === "積極的" ? 2 : 1) && g.flags.prDone < (prPol === "積極的" ? 2 : 1) && canPrompt()) {
+      const slow = [0, 1].find((i) => g.bases[i] && g.bases[i].pl.sp < (prPol === "積極的" ? 50 : prPol === "慎重" ? 40 : 45));
       if (slow !== undefined && slow !== -1 && g.bases[slow]) {
         const subs = (g.benchPool || []).filter((b) => b.sp > 65).sort((a, b) => b.sp - a.sp).slice(0, 2);
         if (subs.length) {
@@ -5304,8 +5473,11 @@ const SG_CARD = Object.fromEntries(SG_CARDS.map((c) => [c.key, c]));
 const TRAIT_INFO = {
   // 金特級
   "広角砲": { tier: "gold", grp: "打撃", desc: "逆方向への本塁打が出やすい(本塁打率1.4倍)", how: "長打力80以上で逆方向への本塁打。他校は3年の完成形で希少に付く" },
-  "甲子園の申し子": { tier: "gold", grp: "打撃", desc: "甲子園での打席は打力+6", how: "甲子園で12打数以上・打率.400以上・6安打以上(他校はベストナイン入りで3割)" },
-  "大舞台のエース": { tier: "gold", grp: "投球", desc: "甲子園での投球は投手力+5。重圧(魔物)の影響が半分", how: "甲子園で14回以上投げて失点率1.50以下(他校はベストナイン入りで3割)" },
+  "甲子園の申し子": { tier: "gold", grp: "打撃", desc: "甲子園での打席は打力+6", how: "甲子園で通算12打数以上・打率.400以上・6安打以上(他校も同じ)" },
+  "大舞台のエース": { tier: "gold", grp: "投球", desc: "甲子園での投球は投手力+5。重圧(魔物)の影響が半分", how: "甲子園で通算14回以上投げて失点率1.50以下(他校も同じ)" },
+  // v258 4-2 大舞台の得能に幅を持たせる(金特級ではない。条件は自校も他校も同じ)
+  "聖地の一発": { tier: "normal", grp: "打撃", desc: "甲子園での本塁打率1.25倍", how: "甲子園で通算2本塁打以上" },
+  "甲子園の鉄人": { tier: "normal", grp: "投球", desc: "甲子園での投球は投手力+3", how: "甲子園で通算25回以上投げて失点率2.50以下" },
   // 打撃・投球(実績で定着)
   "安打製造機": { tier: "normal", grp: "打撃", desc: "打席の打力+3(いつでも。安打が出やすい)", how: "今季の打率.360以上(規定あり)か通算92安打" },
   "アーチスト": { tier: "normal", grp: "打撃", desc: "本塁打率1.35倍", how: "本塁打率4.5%以上か今季10本" },
@@ -5536,7 +5708,6 @@ function featCandidates(p, ln, ctx) {
     if (ctx.close && (ln.h >= 2 || ln.rbi >= 2)) add("勝負強い", "接戦で活躍");
     if (ln.sb >= 2 && (p.sp || 0) >= 55) add("走塁巧者", "2盗塁");
     if (ln.sb >= 2 && (p.sp || 0) >= 60) add("韋駄天", "2盗塁");
-    if (ctx.koshien && ln.h >= 3) add("甲子園の申し子", "甲子園で3安打", 0.3);
   }
   if (p.pit && (ln.pOuts || 0) > 0) {
     const cg = ln.start && ln.pOuts >= 24;
@@ -5544,7 +5715,6 @@ function featCandidates(p, ln, ctx) {
     if (cg && ln.pR <= 1) { add("大黒柱", "完投で1失点以内", 0.5); add("終盤に強い", "完投で1失点以内"); }
     if (cg && ln.pPitch >= 120) add("鉄腕", "球数の多い完投");
     if (ln.pOuts >= 21 && (ln.pBB || 0) === 0) add("精密機械", "四球なし");
-    if (ctx.koshien && cg && ln.pR <= 1) add("大舞台のエース", "甲子園で完投", 0.3);
   }
   return c;
 }
@@ -5598,10 +5768,11 @@ const SG_SQ_LIGHT = {
   train: { bg: "#ffd9ec", fg: "#8a2a5a" }, // v221
 };
 function sgHash(str) { let h = 2166136261 >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
+let SG_WORLD_SEED = 0; // v257 2-4 盤面の種に世界ごとの値(新規開始で決め、保存する)。前は「年-月」だけが種で、どの世界でも同じ盤面だった(1年目1月に難が7日続くのが固定)
 function sgRng(seedStr) { let s = sgHash(seedStr) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
 // 盤面。v175: 月1枚(その月の日数ぶんのマス)。年-月から決定論で生成するので、保存不要・再読込で変わらない。
 function sgBoard(key, len, allowMatch, allowScout, month) {
-  const rnd = sgRng("board:" + key);
+  const rnd = sgRng("board:" + SG_WORLD_SEED + ":" + key);
   const W = [["white", 40], ["blue", 15], ["red", 12], ["yellow", 12], ["green", 10], ["visit", 6], ["match", allowMatch ? 8 : 0], ["scout", allowScout ? 4 : 0], ["train", 2]]; // v179 出来事マスを混ぜる。v182 勧誘の季節は視察マス。v221 特訓マス(まれ)
   const tot = W.reduce((a, b) => a + b[1], 0);
   // v233 練習試合は現実どおり週末だけ(土・日のマスにしか置かない。重みは5→8に上げたが週末だけなので実際の回数は減る)。
@@ -5609,8 +5780,17 @@ function sgBoard(key, len, allowMatch, allowScout, month) {
   const [ky, kmi] = String(key).split("-").map(Number);
   const openD = month === 4 ? TOUR_SCHED.spring[0] : month === 9 ? TOUR_SCHED.autumn[0] : null;
   const matchOk = (d) => { if (d >= (len || SG_DAYS) - 1) return false; /* v241 月末の日には置かない(その日の試合は月送りと重なる) */ if (month != null && isTestWeek(month, weekOfDay(d))) return false; if (openD != null && d < openD) return false; if (!isNaN(ky) && !isNaN(kmi)) { const wd = weekdayOf(ky, kmi, d); if (wd !== "土" && wd !== "日") return false; } return true; };
-  return Array.from({ length: len || SG_DAYS }, (_, d) => { let x = rnd() * tot; let sq = "white"; for (const [k, w] of W) { if ((x -= w) < 0) { sq = k; break; } }
-    return sq === "match" && !matchOk(d) ? "white" : sq; }); // v211 テスト期間の日には試合マスを置かない(練習試合がテストと重ならないように)
+  const out = [];
+  for (let d = 0; d < (len || SG_DAYS); d++) {
+    let sq = "white";
+    for (let t = 0; t < 6; t++) { // v257 2-4 同じ色のマスの連続は2つまで(3つ目は引き直し、6回引いても同じなら白)
+      let x = rnd() * tot; sq = "white"; for (const [k, w] of W) { if ((x -= w) < 0) { sq = k; break; } }
+      if (sq === "white" || !(out[d - 1] === sq && out[d - 2] === sq)) break;
+      sq = "white";
+    }
+    out.push(sq === "match" && !matchOk(d) ? "white" : sq);
+  }
+  return out; // v211 テスト期間の日には試合マスを置かない(練習試合がテストと重ならないように)
 }
 // scoutW: 偵察カードの出やすさ(大会のある月の大会前だけ2、それ以外0)
 function sgDrawCard(scoutW, studyW, vscoutW) {
@@ -6075,6 +6255,7 @@ function currentForm(s) {
   if (d <= -3) return "低迷中";
   return "安定";
 }
+function formTag(s) { const f = currentForm(s); return f === "安定" || f === "安定期" ? "" : `(${f})`; } // v257 3-1 校の状態がどれにも当たらない時(安定)は括弧ごと出さない(ユーザー決定)
 function pitchAvail(p) {
   if (p.ache) return "×";
   if (p.fatigue > 80) return "△";
@@ -6087,7 +6268,7 @@ function pickPhrase(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 // 記事タイトルからカテゴリを判定(記録室の種類別フィルタ用)。既存・新規どちらの記事も自動分類。
 function newsCategory(title) {
   const t = title || "";
-  if (/新聞部/.test(t)) return "新聞部"; // v255a 新聞部の記事は別の種類(「すべて」にも混ぜない。ユーザー要望「ぐちゃる」)
+  if (/新聞部/.test(t)) return "自校"; // v257 新聞部の記事は作らなくなった(部誌ログへ)。古いセーブに残る物は自校の種類に
   if (/ドラフト|U18|代表|怪物候補|覚醒|挫折|記録達成/.test(t)) return "選手";
   if (/新チーム始動/.test(t)) return "自校"; // 自校の世代交代記事(「世代交代」を含むが球界動向ではなく自校イベント)
   if (/ライバル|動向|世代交代|球界|新時代/.test(t)) return "世界";
@@ -6127,12 +6308,12 @@ function scoutReport(school, lv) {
   const lineup = core.lineup.filter((sl) => sl.pos !== "投");
   const bats = lineup.map((sl) => sl.pl);
   const ace = core.pitchers[0], st = aceStatus(school);
-  out.push(`監督 ${mgr.name}: ${mgr.label}`);
+  out.push(`監督 ${mgr.name}: ${mgr.label}。采配は${mgr.readLabel}`); // v260 読みの癖(慎重/普通/強気)
   if (bats.length) {
     const avg = bats.reduce((a, p) => a + batRating(p), 0) / bats.length;
     out.push(`打線: 平均打力${rank(avg)}、長打力のある打者${bats.filter((p) => p.pw >= 65).length}人、足を使える打者${bats.filter((p) => p.sp >= 60).length}人`);
   }
-  if (ace && ace.pit) out.push(`エース ${ace.name}${gMark(ace.grade)}: 球威${rank(ace.pit.vel)}・制球${rank(ace.pit.con)}・変化${rank(ace.pit.brk)}${st.out ? "(登板回避の情報あり)" : st.velDown ? "(連投で球威が落ちている)" : ""}`);
+  if (ace && ace.pit) out.push(`エース ${ace.name}${gMark(ace.grade)}: 球威${rank(ace.pit.vel)}・制球${rank(ace.pit.con)}・変化${rank(ace.pit.brk)}${st.velDown ? "(肩肘の消耗で球威が落ちている)" : ""}${ace.pit.sta < 45 && ace.pit.con < 55 ? "。球数が増えると制球が乱れる" : ""}`); // v260 wear 由来・球数の癖
   if (lv >= 2 && bats.length) {
     const top = bats.slice().sort((a, b) => batRating(b) - batRating(a)).slice(0, 3);
     out.push(`要注意打者: ${top.map((p) => `${p.name}${gMark(p.grade)}(打${rank(batRating(p))}・走${rank(p.sp)}${sprayNote(p)})`).join("、")}`);
@@ -6140,7 +6321,8 @@ function scoutReport(school, lv) {
     if (runners.length) out.push(`盗塁の記録: ${runners.map((p) => `${p.name}${p.tp.steal}個`).join("、")}`);
     const fld = lineup.filter((sl) => sl.pos !== "DH"), fr = fld.length ? fld.reduce((a, sl) => a + fieldEffAt(sl.pl, sl.pos), 0) / fld.length : 50;
     const c = lineup.find((sl) => sl.pos === "捕");
-    out.push(`守備: 堅さ${rank(fr)}${c ? `、捕手の肩${rank(c.pl.ar)}` : ""}`);
+    const hole = fld.filter((sl) => ["一", "二", "三", "遊"].includes(sl.pos)).map((sl) => ({ sl, v: fieldEffAt(sl.pl, sl.pos) })).sort((a, b) => a.v - b.v)[0]; // v260 守備の穴
+    out.push(`守備: 堅さ${rank(fr)}${c ? `、捕手の肩${rank(c.pl.ar)}` : ""}${hole && hole.v < 45 ? `、${hole.sl.pos === "遊" ? "遊撃" : hole.sl.pos + "塁"}の守備に不安` : ""}`);
     if (core.pitchers[1] && core.pitchers[1].pit) out.push(`2番手 ${core.pitchers[1].name}${gMark(core.pitchers[1].grade)}: 球威${rank(core.pitchers[1].pit.vel)}・制球${rank(core.pitchers[1].pit.con)}`);
   }
   if (lv >= 3 && bats.length) {
@@ -6374,6 +6556,7 @@ function makePreviewArticle(kindName, entries) {
     // v254 春・秋も残るようになったので季節ごとに書く(「昨夏」の決め打ちをやめた)。優勝も拾う。今年の春の優勝校は夏の展望で「春の覇者・」(ユーザーの言い方)。甲子園・センバツの実績は上の全国履歴の側で書く
     const sObj = field.find((s) => s.name === name);
     const r0 = sObj && (sObj.recent || []).find((r) => r.y >= y - 1 && /優勝|ベスト4/.test(r.res) && !/甲子園|センバツ/.test(r.res));
+    if (isNat) return "";
     if (r0 && r0.y === y && r0.res === "春優勝" && kindName.includes("夏")) return "春の覇者・";
     if (r0) return `${r0.y === y ? "" : "昨"}${r0.res.replace("ベスト4", "4強")}の`;
     return "";
@@ -6411,8 +6594,9 @@ function makePreviewArticle(kindName, entries) {
     return pickPhrase(["投打のバランス", "穴のない総合力", "攻守にそつのないチーム力"]);
   };
   const field = entries.filter((e) => e.school).map((e) => sanitizeGradeRetire(e.school)); // v148: 既存セーブの3年残留を遡及浄化
+  const isNat = /全国|甲子園|選抜|神宮/.test(kindName) && !kindName.includes("県"); // v257 3-5 全国の大会の展望: 県大会の結果(春の覇者・夏優勝の)は枕詞と並びの加点に使わない
   // v255 本命の並びに直近の県大会の結果を少しだけ足す(夏の展望は今年の春、秋の展望は今年の夏。優勝+3・準優勝+2・4強+1。数字の並びを大きく崩さない程度。feedback e 5)
-  const prevSeason = kindName.includes("夏") ? "春" : kindName.includes("秋") ? "夏" : null;
+  const prevSeason = isNat ? null : kindName.includes("夏") ? "春" : kindName.includes("秋") ? "夏" : null;
   const prevBonus = (sc) => { if (!prevSeason) return 0; const r0 = (sc.recent || []).find((r) => r.y === _gameYear && r.res.startsWith(prevSeason)); return !r0 ? 0 : r0.res.includes("準優勝") ? 2 : r0.res.includes("優勝") ? 3 : r0.res.includes("ベスト4") ? 1 : 0; };
   const rankPow = (sc) => schoolPower(sc) + prevBonus(sc);
   const ranked = [...field].sort((a, b) => rankPow(b) - rankPow(a));
@@ -6432,7 +6616,7 @@ function makePreviewArticle(kindName, entries) {
     ]);
   } else if (gap >= 4) {
     body += pickPhrase([
-      `本命は${schoolIntro(fav.name)}${fav.name}(${currentForm(fav)})。${strengthLine(fav, 2)}で頂点を狙う。`,
+      `本命は${schoolIntro(fav.name)}${fav.name}${formTag(fav)}。${strengthLine(fav, 2)}で頂点を狙う。`,
       `${schoolIntro(fav.name)}${fav.name}が一歩前に出る。${strengthLine(fav, 2)}を軸に優勝を目指す。`,
       `優勝候補の本命は${schoolIntro(fav.name)}${fav.name}。${strengthLine(fav, 2)}が武器だ。`,
     ]);
@@ -6452,7 +6636,7 @@ function makePreviewArticle(kindName, entries) {
         `${second.name}の武器は${strengthLine(second, 1)}。互角の勝負に持ち込む力は十分にある。`,
       ])
       : pickPhrase([
-        `対抗は${schoolIntro(second.name)}${second.name}(${currentForm(second)})、${strengthLine(second, 1)}で食らいつく。`,
+        `対抗は${schoolIntro(second.name)}${second.name}${formTag(second)}、${strengthLine(second, 1)}で食らいつく。`,
         `これを追うのが${schoolIntro(second.name)}${second.name}。${strengthLine(second, 1)}で本命を脅かす。`,
         `${schoolIntro(second.name)}${second.name}も侮れない。${strengthLine(second, 1)}を持ち味とする。`,
       ]);
@@ -6485,6 +6669,7 @@ function makePreviewArticle(kindName, entries) {
       const nh = schoolHist(s.name, "national");
       const r0 = (s.recent || []).find((r) => r.y >= _gameYear - 1 && /優勝|ベスト4/.test(r.res) && !/甲子園|センバツ/.test(r.res)); // v254 季節つきの実績になったので「昨季夏」ではなく「昨夏」と書く
       if (nh && nh.y === _gameYear - 1) tagged.push(`昨夏の代表校・${s.name}`);
+      else if (isNat) tagged.push(s.name); // v257 3-5 全国の大会では出場校みんなが県優勝なので「夏優勝の」は付けない
       else if (r0) tagged.push(`${r0.y === _gameYear ? "" : "昨"}${r0.res.replace("ベスト4", "4強")}の${s.name}`);
       if (tagged.length >= 3) break;
     }
@@ -6526,7 +6711,7 @@ function makePreviewArticle(kindName, entries) {
     }
   }
   // v255 春の県優勝校が夏の展望のどこにも載らなかった時は、名前だけ触れる(文はユーザー了承「春の覇者・◯◯がどこまで食い込むか」feedback e)
-  if (kindName.includes("夏")) {
+  if (kindName.includes("夏") && !isNat) {
     const sc = field.find((x) => (x.recent || []).some((r) => r.y === _gameYear && r.res === "春優勝"));
     if (sc && !body.includes(sc.name)) body += `春の覇者・${sc.name}がどこまで食い込むか。`;
   }
@@ -6622,7 +6807,7 @@ function makeRecapArticle(kindName, b, my, named) { // v254 named=展望で挙�
   // ユーザー要望(総括しっかりめ): 優勝校の勝ち上がり描写(=全試合スコアから道のりを要約)
   let pRun = "";
   {
-    const champGames = b.rounds.flat().filter((m) => m.winner && m.winner.name === champ.name && m.a && m.b);
+    const champGames = b.rounds.flat().filter((m) => m.winner && m.winner.name === champ.name && m.a && m.b && !m.bye && !(m.a.bye || m.b.bye)); // v257 不戦勝(甲子園の表の空き)は試合に数えない
     if (champGames.length >= 2) {
       const margins = champGames.map((m) => Math.abs(m.sa - m.sb));
       const minMargin = Math.min(...margins);
@@ -6689,7 +6874,7 @@ function makeRecapArticle(kindName, b, my, named) { // v254 named=展望で挙�
       const noHist = !nh || nh.n <= 1;
       pStorm = asChamp
         ? pickPhrase([
-          `そして今大会を語る上で外せないのが、この${storm.name}の快進撃そのものだ。${noHist ? "無名の存在が" : "決して強豪とは言えない立場から"}並み居る格上を次々になぎ倒しての頂点。スタンドの声援は回を追うごとに大きくなり、決勝では球場全体が${storm.name}の応援に染まった。まさに「${storm.name}旋風」 と呼ぶべき夏だった。`,
+          `そして今大会を語る上で外せないのが、この${storm.name}の快進撃そのものだ。${noHist ? "無名の存在が" : "決して強豪とは言えない立場から"}並み居る格上を次々になぎ倒しての頂点。スタンドの声援は回を追うごとに大きくなり、決勝では球場全体が${storm.name}の応援に染まった。まさに「${storm.name}旋風」 と呼ぶべき${kindName.includes("夏") ? "夏" : kindName.includes("秋") ? "秋" : "春"}だった。`,
         ])
         : pickPhrase([
           `今大会の話題をさらったのは${storm.name}の快進撃だろう。${noHist ? "全国的には無名の存在ながら" : "下馬評を覆して"}4強まで勝ち上がり、一戦ごとに観衆を味方につけた。「${storm.name}旋風」 は頂点にこそ届かなかったが、この大会の記憶に深く刻まれた。`,
@@ -6700,7 +6885,7 @@ function makeRecapArticle(kindName, b, my, named) { // v254 named=展望で挙�
   // 段落3: 大会全体の傾向
   let p3 = "";
   const allMatches = b.rounds.flat().filter((m) => m.winner);
-  const closeGames = allMatches.filter((m) => Math.abs(m.sa - m.sb) <= 1).length;
+  const closeGames = allMatches.filter((m) => !m.bye && !(m.a && m.a.bye) && !(m.b && m.b.bye) && Math.abs(m.sa - m.sb) <= 1).length; // v257 不戦勝を接戦に数えない
   const blowouts = allMatches.filter((m) => Math.abs(m.sa - m.sb) >= 8).length;
   const slugfests = allMatches.filter((m) => m.sa + m.sb >= 15).length;
   if (closeGames >= Math.max(2, allMatches.length * 0.4)) {
@@ -6720,7 +6905,7 @@ function makeRecapArticle(kindName, b, my, named) { // v254 named=展望で挙�
     ]);
   }
   // サブタイトル:大会別
-  const subTitle = kindName.includes("春") ? "新年度の序章" : kindName.includes("夏の県") ? "聖地への切符を懸けて" : kindName.includes("秋") ? "新チームの腕試し" : kindName.includes("全国") || kindName.includes("選抜") ? "聖地・甲子園の物語" : "頂点への道";
+  const subTitle = kindName.includes("全国") || kindName.includes("選抜") ? "聖地・甲子園の物語" : kindName.includes("春") ? "新年度の序章" : kindName.includes("夏の県") ? "聖地への切符を懸けて" : kindName.includes("秋") ? "新チームの腕試し" : "頂点への道";
   // 組み立て(段落改行)
   const parts = [p1, pRun, p2, pUpset, pStorm, p3, my].filter((s) => s && s.trim());
   return { title: `${kindName}総括 ── ${subTitle}`, body: parts.join("\n\n") };
@@ -7243,8 +7428,12 @@ function cpuRestBeforeGame(school, roundInfo) {
   const kind = roundInfo.kind || (roundInfo.tkey ? String(roundInfo.tkey).replace(/^\d+-/, "") : null);
   const gaps = TOUR_GAPS[kind] || [14, 11, 8, 6, 5];
   const rec = roundInfo.ri > 0 ? gaps[Math.min(roundInfo.ri - 1, gaps.length - 1)] : 0;
-  for (const p of (school.prospects || [])) { if (!p.pit) continue; p.fatigue = roundInfo.ri === 0 ? clamp((p.fatigue || 0) * 0.3, 0, 100) : clamp((p.fatigue || 0) - rec, 0, 100); }
+  // v260 肩肘の消耗(wear)も自校と同じ速さで抜ける(1日0.7、冬1.8)。2試合目以降は試合間の日数ぶん、大会の最初の試合は前の大会からの間(CPU_WEAR_GAP、冬をはさむ春・選抜は大きい)
+  const wrec = roundInfo.ri > 0 ? rec * 0.7 : (CPU_WEAR_GAP[kind] != null ? CPU_WEAR_GAP[kind] : 25);
+  for (const p of (school.prospects || [])) { if (!p.pit) continue; p.fatigue = roundInfo.ri === 0 ? clamp((p.fatigue || 0) * 0.3, 0, 100) : clamp((p.fatigue || 0) - rec, 0, 100); if (p.wear > 0) p.wear = Math.max(0, p.wear - wrec); }
 }
+// v260 大会の最初の試合までに抜ける wear の量(自校の回復 1日0.7・冬1.8 を日数に掛けた目安): 春=秋の大会から約150日(うち冬90日)、夏=春から約50日、甲子園=県の決勝から約10日、秋=夏から約35日、秋地方=約2週、神宮=約3週、選抜=秋から約120日(冬込み)
+const CPU_WEAR_GAP = { spring: 200, summer: 35, national: 7, autumn: 25, autumn_region: 10, shingu: 14, invitational: 150 };
 function cpuTireAfterGame(pcBy, tiebreak) {
   pcBy.forEach((pc, p) => { if (!p || !(pc > 0)) return; p.fatigue = clamp((p.fatigue || 0) + pc * 0.33 + (tiebreak ? 8 : 0), 0, 100); p.wear = (p.wear || 0) + pc * 0.04 + (tiebreak ? 1.5 : 0); });
 }
@@ -7263,16 +7452,14 @@ function autoGame(schoolA, schoolB, roundInfo) {
     cpuRestBeforeGame(s, roundInfo); // v255 試合の間の日数で回復(自校と同じ TOUR_GAPS)。大会の最初の試合は前の大会の疲労を30%だけ引き継ぐ
     const core = autoLineupCore(s.prospects || [], true); // 先発は自校の自動オーダーと同じ決まり(pitcherEff=疲労込みの順)。v255 「疲労60超なら2番手」の他校だけの入れ替えはやめた
     const pitchers = core.pitchers.slice();
-    // ユーザー要望(他校エース負荷): 裏シミュでも同じ因果。登板回避なら2番手繰上げ、球威低下は疲労として乗せる
-    const aSt = aceStatus(s);
-    if (aSt.out && pitchers.length > 1) pitchers.shift();
-    else if (aSt.velDown > 0 && pitchers[0]) pitchers[0].fatigue = clamp((pitchers[0].fatigue || 0) + aSt.velDown * 5, 0, 85);
+    // v260 季節の負荷の上乗せは廃止(wear は pitcherEff が見る)
     return {
       school: s, lineup: core.lineup, batIdx: 0,
       pitchers, pIdx: 0,
       curP: pitchers[0], pitches: 0, runs: 0, pcAt: 0, pcBy: new Map(), pRunsCur: 0, // v255 投手ごとの球数(試合後の疲労用)と今の投手の失点(継投の判断用)
       fieldRating: Math.round((s.def != null ? s.def : 50)),
       lv: advSideLevels(core.lineup), // 進塁表を引くための水準(走者・守備)
+      read: mgrOf(s).read, // v260 読みの癖
     };
   };
   const A = sideInit(schoolA), B = sideInit(schoolB);
@@ -7307,6 +7494,9 @@ function autoGame(schoolA, schoolB, roundInfo) {
       off.batIdx++;
       const pit = def.curP;
       const ctx = { inn, scoreA: A.runs, scoreB: B.runs, bases, stage: roundInfo && roundInfo.park === "koshien" ? "koshien" : null }; // v185 金特級の舞台
+      // v260 読みの癖(他校同士は盗塁・バントを1つずつ扱わないので係数で): 慎重な監督は走者がいる場面で警戒(外す球)を多く出す=相手の進塁を少し減らし、自分の四球を少し増やす
+      const alertOn = ((bases[0] && !bases[1]) || bases[2]) && Math.random() < (def.read === "careful" ? 0.3 : def.read === "bold" ? 0.08 : 0.16);
+      ctx._alertBall = alertOn;
       if (bases[0] || bases[1] || bases[2]) { // v255 暴投・捕逸(自校の試合と同じ式)
         const od = wildPitchOdds(pit, def.pitches - def.pcAt, sideCatcherCa(def), ctx), u = Math.random();
         if (u < od.wp + od.pb) { if (bases[2]) off.runs++; bases = [null, bases[0], bases[1]]; ctx.bases = bases; def.pitches += 1; }
@@ -7343,7 +7533,8 @@ function autoGame(schoolA, schoolB, roundInfo) {
         }
         paKind = kind;
         const mask = (bases[0] ? 1 : 0) + (bases[1] ? 2 : 0) + (bases[2] ? 4 : 0);
-        const code = mask ? (advPick(off.lv.run, def.lv.def, kind, outs, mask) || (kind === "ER" ? advPick(off.lv.run, def.lv.def, "IH", outs, mask) : null)) : null;
+        const dlv = alertOn ? Math.min(2, def.lv.def + 1) : def.lv.def; // v260 警戒していれば走者は進みにくい
+        const code = mask ? (advPick(off.lv.run, dlv, kind, outs, mask) || (kind === "ER" ? advPick(off.lv.run, dlv, "IH", outs, mask) : null)) : null;
         if (code) {
           const who = [batter, bases[0], bases[1], bases[2]];
           const nb = [null, null, null]; let addOuts = 0, addRuns = 0;
@@ -7476,24 +7667,6 @@ function applyTournamentPrestige(b, kind, scale) {
   bump(fin.winner, D[0]);
   bump(fin.winner === fin.a ? fin.b : fin.a, D[1]);
   if (b.rounds.length >= 2) b.rounds[b.rounds.length - 2].forEach((m) => { if (m.winner) bump(m.winner === m.a ? m.b : m.a, D[2]); });
-  // ユーザー要望(他校エース負荷): この大会で各校が戦った試合数を数え、エースに負荷を積む(=乱数でなく試合数の必然)。
-  // 夏は炎天下の連戦で係数1.2。scaleに関わらず実際に行われた試合として加算する。
-  {
-    const gamesBy = {};
-    for (const round of b.rounds) for (const m of round) {
-      if (!m.winner || !m.a || !m.b) continue;
-      for (const e of [m.a, m.b]) if (e?.name) gamesBy[e.name] = (gamesBy[e.name] || 0) + 1;
-    }
-    const loadMul = kind === "summer" || kind === "national" ? 1.2 : 1.0;
-    const seenL = new Set();
-    for (const round of b.rounds) for (const m of round) {
-      for (const e of [m.a, m.b]) {
-        if (!e?.school || !e.name || seenL.has(e.name)) continue;
-        seenL.add(e.name);
-        addAceLoad(e.school, gamesBy[e.name] || 0, loadMul);
-      }
-    }
-  }
   // ユーザー要望(記事の文脈化): 全国・選抜・神宮・秋地方の出場と優勝を年付きで記録(=「初出場」「◯年ぶりN度目」 の土台)。
   // 実大会(scale=1.0)と秋地方裏シミュが対象。参加校はbracket全試合のa/bから列挙(=byeでも漏れない)。
   if (RANK_POINTS[kind] && (sc >= 1.0 || kind === "autumn_region")) {
@@ -7899,10 +8072,10 @@ function KoshienSim() {
   const [moreOpen, setMoreOpen] = useState(false); // v186 ハブの「その他」
   const [logOpen, setLogOpen] = useState(false); // v186 ログの全文
   const [obCoach, setObCoach] = useState(null); // OBコーチ(ユーザー要望: 卒業生が指導者として戻る。{name,spec,power,sinceY,origin})
-  const [pauseCutoff, setPauseCutoff] = useState("all"); // ユーザー指定: 停止プリセット all=5回から(v235 の決まりどおり) / mid=2回遅らせる(7回から) / late=4回遅らせる(9回から) / off=なし。前回選択記憶
+  const [pauseCutoff, setPauseCutoff] = useState("all"); // v260 止まる場面: more=多め / all=標準 / mid(旧late も)=少なめ(決着の打席と助言だけ) / off=なし。前回選択記憶
   const [playSpeed, setPlaySpeed] = useState("normal"); // ユーザー指定: リプレイ再生速度 slow/normal/fast
   const [sgMove, setSgMove] = useState("normal"); // v216 すごろくのコマの動き normal/fast/skip(おまかせの代わりにテンポで単調さを解く)
-  const [matchView, setMatchView] = useState("normal"); // v154: 試合の表示の基本 normal=普通 fast=早送り key=要所 result=結果だけ(練習試合は画面に出ず即時に決まるので対象外)
+  const [matchView, setMatchView] = useState("fast"); // v258 1-2 栄冠風: 表示の切り替えは廃止。ふだんは早送りの絵、サインを出した打席(detail)だけ普通の表示(1球ずつ・等速)。v154 の normal/result は使わない
   const [animFr, setAnimFr] = useState(null); // v154: 再生中の物理アニメ({cur: 動かしている打席, i: コマ番号})
   const [pitchFr, setPitchFr] = useState(null); // v192: 再生中の投球の絵({cur, b, s, o, zone, info, ball, swing, pop})
   const [fontScale, setFontScale] = useState(1.0); // ユーザー指定: 文字サイズ 0.9/1.0/1.15
@@ -8075,7 +8248,11 @@ function KoshienSim() {
   // 「大会に出ている期間は練習できない」の裏返し:負けて空いた期間が練習に回る。
   const practiceWeeksThisMonth = () => 4;
   const addLog = (m) => setLog((l) => [...(Array.isArray(m) ? m : [m]), ...l].slice(0, 80));
-  const addNews = (a) => setNewsArchive((n) => [{ y: year, id: `n_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, ...a }, ...n].slice(0, 400));
+  // v257 3-3 自校の名が載った一般記事は自動で「切り抜き帳」へ(clip)。校名の直後が漢字なら別の校名の一部(朝霧→朝霧北)なので数えない
+  const mentionsMe = (txt) => { if (!txt || !teamName) return false; let i = -1; while ((i = txt.indexOf(teamName, i + 1)) >= 0) { const nx = txt[i + teamName.length] || ""; const pv = i > 0 ? txt[i - 1] : ""; if (!/[\u4e00-\u9fff々]/.test(nx) && !/[\u4e00-\u9fff々]/.test(pv)) return true; } return false; };
+  const addNews = (a) => { const clip = !a.own && (mentionsMe(a.title) || mentionsMe(a.body)); setNewsArchive((n) => [{ y: year, id: `n_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, ...a, ...(clip ? { clip: true } : {}) }, ...n].slice(0, 400)); };
+  const addDiary = (title) => addLog([`📓 部誌: ${title}`]);
+  const knowLv = (sc, key) => { try { return scoutLevel(sc, rivalry[key || sc.name] || rivalry[rivalryKeyOf(sc)], rep, alumniHall.length, { pm: pmRecord.log.filter((m) => m.opp === sc.name && m.y >= year - 2).length }).lv; } catch (e) { return 0; } }; // v257 4-1 相手を知っている深さ(偵察レポートと同じ式) // v257 3-3 自校目線の記事(◯◯を終えて・自校を破った相手・新チーム始動・勝利/惜敗)は記事にせず部誌の1行(ユーザー決定)
   const addScrap = (text, tag) => setScrapbook((sc) => [{ y: year, text, tag }, ...sc].slice(0, 400));
   const teamName = schoolName.trim() || "朝霧高校";
   const cultureLabel = useMemo(() => {
@@ -8130,6 +8307,7 @@ function KoshienSim() {
     setSpringSlotBonus({});
     setQualifiedRegion(false); setQualifiedShingu(false);
     setYear(1); setMonthIdx(0); setCalDay(0); setSgReached(false); setRep(10);
+    SG_WORLD_SEED = (Math.random() * 4294967296) >>> 0; // v257 2-4 世界ごとの盤面の種
     schoolPointsStore = {}; schoolTitlesStore = {}; schoolHistStore = {}; aceLoadStore = {}; scoutObsStore = {}; scoutRankPrev = { nat: {}, pref: {}, label: "" }; tourStatStore = {}; draftStore = {}; recordStore = {}; repStore = {}; summerOutStore = {}; // ランキング・履歴・エース負荷は新規ゲームでリセット
     setHistory([]); setSeasonRec({}); setRivalry({}); setScoutPending([]); setNewsArchive([]); setScrapbook([]); setSpecTours([]); annalsRef.current = [{ y: 1, mo: 4, kind: "start", text: "監督就任。野球部の記録が始まる", first: true }]; setAnnals(annalsRef.current);
     setTitles({ summer: 0, national: 0, spring: 0, shingu: 0 }); setQualifiedNat(false); setInvitedSpring(false);
@@ -8154,6 +8332,7 @@ function KoshienSim() {
     roles, goal, alumniPending, alumniHall: alumniHall.slice(-400), trainPlan, pmRecord, savedOrder, scoutObs: scoutObsStore, scoutRankPrev, tourStats: tourStatStore, drafts: draftStore, records: recordStore, reps: repStore, summerOut: summerOutStore,
     // フェーズE課題C: 県/地方シミュ結果と神宮代表をセーブ(=ロード時の整合性維持)。
     // 軽量化適用: bracket内のschoolはrosterまで保持すると重い=schoolPower計算と表示に必要な最小フィールドだけにスリム化
+    worldSeed: SG_WORLD_SEED, // v257 2-4
     simYears: { summer: prefSummerSimYearRef.current, autumn: prefAutumnSimYearRef.current, region: regionAutumnAllSimYearRef.current }, // v256 0-3 「今年の裏シミュは済んだ」の年を保存(読み込み時の判定に使う)
     prefSummerResults: slimAutumnResultsForSave(prefSummerResults),
     prefAutumnResults: slimAutumnResultsForSave(prefAutumnResults),
@@ -8350,7 +8529,7 @@ function KoshienSim() {
       // v154: 物理が解いたプレーを俯瞰図で動かす。表示モード(普通/早送り/要所/結果だけ)で、この打席を動かして見せるか決める。
       // 要所(v154a ユーザー指定)=得点・本塁打・併殺・失敗はいつでも。5回以降は得点圏に走者/3点差以内で走者あり。
       // 最後の攻撃の回(9回以降: 裏はいつでも、表は後攻が勝っている間だけ=裏がない見込み)は走者に関係なく全部。動かす間は盤面(得点・走者)はプレー前のまま、終わってから打席結果に進む。
-      const view0 = gameS.view || matchView; const view = view0 === "key" ? "normal" : view0; // v212 「要所」モードは廃止(要所=止まってサインを出した打席で、普通の表示の中で1球ずつ見せる)
+      const view = cur && cur.detail ? "normal" : "fast"; // v258 1-2 栄冠風: ふだんは早送り、止まってサインを出した打席(detail)だけ普通の表示(1球ずつ・等速)。切り替えの札は廃止(v212 の「要所」の考えをそのまま既定にした)
       const anim = cur && cur.ball && cur.ball.anim;
       const prev = playCursor > 0 ? gameS.paLog[playCursor - 1] : null;
       const detail = !!(cur && cur.detail); // v212 要所(サインを出した打席)
@@ -8484,6 +8663,7 @@ function KoshienSim() {
     schoolPointsStore = d.schoolPoints || {};
     scoutObsStore = d.scoutObs || {}; scoutRankPrev = d.scoutRankPrev || { nat: {}, pref: {}, label: "" }; // v168
     tourStatStore = d.tourStats || {}; // v172
+    SG_WORLD_SEED = d.worldSeed != null ? d.worldSeed : sgHash(d.schoolName || ""); // v257 2-4 古いセーブは校名から種を作る(どの世界でも同じ盤面、を避ける)
     draftStore = d.drafts || {}; // v173
     recordStore = d.records || {}; repStore = d.reps || {}; // v174
     summerOutStore = d.summerOut || {}; // v178
@@ -8500,7 +8680,6 @@ function KoshienSim() {
       const kind0 = m0 === 7 ? "summer" : m0 === 8 && d.qualifiedNat ? "national" : m0 === 9 ? "autumn" : m0 === 10 && d.qualifiedRegion ? "autumn_region" : m0 === 11 && d.qualifiedShingu ? "shingu" : m0 === 4 ? "spring" : m0 === 3 && d.invitedSpring ? "invitational" : null;
       setSgReached(d.sgReached != null ? !!d.sgReached : (!!kind0 && !tdone && cd0 >= tourOpenDay(kind0)) || pmFixedDay(m0) === cd0);
     }
-    if (d.matchView) setMatchView(d.matchView);
     if (d.fontScale) setFontScale(d.fontScale);
     if (d.sfxMute !== undefined) { _sfxMuted = d.sfxMute; setSfxMute(d.sfxMute); }
     setSchoolName(d.schoolName); setSchoolType(d.schoolType || "公立"); _schoolTypeGen = d.schoolType || "公立"; setYear(d.year); setMonthIdx(d.monthIdx); setCalDay(d.calDay != null ? d.calDay : ((d.week || 1) - 1) * 7 + (d.sgPos && d.sgPos.key === `${d.year}-${d.monthIdx}-${d.week}` ? Math.min(d.sgPos.day || 0, 7) : 0)); setRep(d.rep); // v175 古いセーブは週と週内の日から日に直す
@@ -8934,9 +9113,11 @@ function KoshienSim() {
   };
   // v148(B案・選抜観戦): 不参加の選抜が終わった後の記事。従来のdoYearbook内一括ブロックから関数化し、
   // 観戦finalize(3月中に完走)と4月フォールバックの両方から呼ぶ。
-  const afterAbsentInvitational = (champ) => {
+  const afterAbsentInvitational = (champ, bracket, named) => {
       if (champ) {
         addLog([`📺 選抜大会(春の甲子園)は${champ.name}が制した。`]);
+        // v257 3-4 表があれば夏と同じ材料の総括(決勝の内容・勝ち上がり・4強・番狂わせ・展望との違い)。前は優勝校の名前だけの薄い記事だった
+        if (bracket && bracket.rounds && bracket.rounds.length) { try { addNews(makeRecapArticle(TOUR_DEF.invitational.name, bracket, null, named || null)); return; } catch (e) { /* 失敗したら旧い記事に */ } }
         addNews({ title: "選抜大会総括 ── 春の聖地、新年度の幕開け", body: (() => {
           const champName = champ.name;
           const p1 = pickPhrase([
@@ -8987,7 +9168,8 @@ function KoshienSim() {
       const built = simAbsentNational("invitational", null, { buildOnly: true });
       if (built && built.bracket) {
         const repN = selectedPrefTeams && selectedPrefTeams.length ? selectedPrefTeams[0].name : null; // 自県から選抜に行ったCPU校を追跡
-        setSpecTours((arr) => [...arr, { kind: "invitational", bracket: built.bracket, absent: true, lostRi: 0,
+        let pv = null; try { pv = makePreviewArticle(TOUR_DEF.invitational.name, built.bracket.rounds[0].flatMap((m) => [m.a, m.b])); addNews(pv); } catch (e) { pv = null; } // v257 3-5 自校不参加のセンバツにも展望(県と同じ作り)
+        setSpecTours((arr) => [...arr, { kind: "invitational", bracket: built.bracket, absent: true, lostRi: 0, named: pv ? pv.named : null,
           repName: repN, repBeatMe: false, trackName: repN, conqueror: null }]);
         addLog([`🌸 選抜大会(春の甲子園)が開幕する。${repN ? `自県からは${repN}が出場。` : ""}試合はスコアブックで追える。`]);
       }
@@ -8998,7 +9180,8 @@ function KoshienSim() {
     if (prevMonth === 7 && !qualifiedNat && prefChampion && natSimYearRef.current !== year && !specTours.some((s) => s.kind === "national")) {
       const built = simAbsentNational("national", prefChampion, { buildOnly: true });
       if (built && built.bracket) {
-        setSpecTours((arr) => [...arr, { kind: "national", bracket: built.bracket, absent: true, lostRi: 0,
+        let pv = null; try { pv = makePreviewArticle(TOUR_DEF.national.name, built.bracket.rounds[0].flatMap((m) => [m.a, m.b])); addNews(pv); } catch (e) { pv = null; } // v257 3-5 自校不参加の甲子園にも展望
+        setSpecTours((arr) => [...arr, { kind: "national", bracket: built.bracket, absent: true, lostRi: 0, named: pv ? pv.named : null,
           repName: prefChampion.name, repBeatMe: !!prefChampion.beatMe,
           trackName: prefChampion.name, conqueror: prefChampion.beatMe ? prefChampion.name : null }]);
         addLog([`🏟 夏の全国大会(甲子園)が開幕する。自県代表は${prefChampion.name}${prefChampion.beatMe ? `(${teamName}を破って県を制した)` : ""}。試合はスコアブックで追える。`]);
@@ -9289,7 +9472,7 @@ function KoshienSim() {
         const ents = buildGenRanking(worldSchools(), true).filter((e) => e.grade >= 2); // v178 夏に敗退して引退済みの3年も卒業までは高校生=選考対象
         // v254 夏の甲子園で試合に出た選手を強く優先し、甲子園ベストナインはさらに上乗せ(現実の代表はほぼ全員が甲子園出場者。自校も他校も同じ式。feedback d C2)
         const natRows = tourStatStore[`${year}-national`] || {};
-        const natBest = new Set((bestNineFrom(`${year}-national`, 48) || []).map((x) => String(x.id)));
+        const natBest = new Set([...(bestNineFrom(`${year}-national`, 48) || []), ...(bestNineFrom(`${year}-invitational`, 32) || [])].map((x) => String(x.id))); // v260 春の甲子園(選抜)のベストナインも(feedback 12/15)
         const natBonus = (e) => { const r0 = natRows[e.id]; return (r0 && (r0.ab > 0 || r0.pIp > 0) ? U18_KOSHIEN_BONUS : 0) + (natBest.has(String(e.id)) ? U18_BESTNINE_BONUS : 0); };
         const estOf = (e) => { const v = scoutEst(e); const base = v != null ? v : e.score + (e.mat || 0) - 3; return base + Math.max(natBonus(e), base >= U18_TOP_MIN ? U18_TOP_BONUS : 0); }; // v256 甲子園の上乗せか、上位候補の上乗せの大きい方
         const sorted = ents.map((e) => ({ e, est: estOf(e) })).sort((a, b) => b.est - a.est);
@@ -9481,7 +9664,7 @@ function KoshienSim() {
         `世代は変わる。だが、${teamName}のスピリットは引き継がれていく。`,
         `グラウンドに、新たな声が響き始める。世代交代の風が、爽やかに吹き抜けていく。`,
       ]);
-      addNews({ title: `【${teamName}新聞部】新チーム始動 ── 世代交代の時`, body: `${p1}\n\n${p2}\n\n${p3}\n\n${p4}` }); // v256 自校の話なので新聞部の記事に(feedback 12/11 3-2)
+      addDiary(`新チーム始動 ── 世代交代の時`); // v257 3-3 部誌の1行に(v256 では新聞部の記事だった)
     }
     assignRoles(np, news);
     setRoster([...np]);
@@ -9842,8 +10025,8 @@ function KoshienSim() {
       const p = rv.find((x) => x.id === entry.id);
       if (!p) return;
       const before = Math.round(p.pit ? pitRatingRaw(p) : batRating(p));
-      if (p.pit) ["con", "brk", "vel", "frc"].forEach((k) => { if (Math.random() < 0.85) growthStat(p, k, 2 + r(3)); });
-      else ["pw", "mt", "sp", "fl"].forEach((k) => { if (Math.random() < 0.85) growthStat(p, k, 2 + r(3)); });
+      if (p.pit) ["con", "brk", "vel", "frc"].forEach((k) => { if (Math.random() < 0.9) growthStat(p, k, 3 + r(4)); }); // v257 2-5 全国組は普通の練習14日(約6.7)の2倍を目安に(測って決めた)
+      else ["pw", "mt", "sp", "fl"].forEach((k) => { if (Math.random() < 0.9) growthStat(p, k, 3 + r(4)); });
       p.exp = (p.exp || 0) + 15;
       p.confidence = clamp((p.confidence || 50) + 20, 0, 100);
       const after = Math.round(p.pit ? pitRatingRaw(p) : batRating(p));
@@ -9860,8 +10043,8 @@ function KoshienSim() {
       const p = rv.find((x) => x.id === entry.id);
       if (!p) return;
       const before = Math.round(p.pit ? pitRatingRaw(p) : batRating(p));
-      if (p.pit) ["con", "brk", "vel", "frc"].forEach((k) => { if (Math.random() < 0.6) growthStat(p, k, 1 + r(2)); });
-      else ["pw", "mt", "sp", "fl"].forEach((k) => { if (Math.random() < 0.6) growthStat(p, k, 1 + r(2)); });
+      if (p.pit) ["con", "brk", "vel", "frc"].forEach((k) => { if (Math.random() < 0.8) growthStat(p, k, 2 + r(3)); }); // v257 2-5 県組は普通の練習以上(約1.3倍)を目安に。前は 0.6×(1+r(2)) で普通の練習の半分だった
+      else ["pw", "mt", "sp", "fl"].forEach((k) => { if (Math.random() < 0.8) growthStat(p, k, 2 + r(3)); });
       p.exp = (p.exp || 0) + 8;
       p.confidence = clamp((p.confidence || 50) + 12, 0, 100);
       const after = Math.round(p.pit ? pitRatingRaw(p) : batRating(p));
@@ -9870,6 +10053,9 @@ function KoshienSim() {
       p.story.push({ y: year, mo: 12, t: `県選抜に選出。県の精鋭として研鑽(${before}→${after})` });
       log.push(`🎖 ${p.name}${gMark(p.grade)}が県選抜に選ばれ、県の精鋭と汗を流した(${before}→${after})。`);
     });
+    // v257 2-5 選ばれなかった選手はその間も学校で普通に練習する(前は練習なしで損だった。ユーザー決定)
+    { const selIds = new Set([...nationalList, ...prefList].map((e) => e.id)); const others = rv.filter((p) => !selIds.has(p.id));
+      if (others.length) { applyCardPractice(others, "mixed", 14, 12, [], { rep, obCoach, schoolType, gear }); log.push(`🏃 残った${others.length}人は学校で普段どおり練習した(14日)。`); } }
     setRoster(rv);
     addLog(log);
     // ニュース記事(全国組と県組で分ける)
@@ -9996,7 +10182,7 @@ function KoshienSim() {
     if (!invitedSpring && springSimYearRef.current !== year) {
       springSimYearRef.current = year;
       const { champ } = simAbsentNational("invitational", null);
-      afterAbsentInvitational(champ);
+      afterAbsentInvitational(champ, bracket, null); // v257 3-4
     }
     // v167 保険: 何らかの理由で今年の春県大会が開かれていなければ裏シミュ(通常は選抜のあとに自校も出て開かれる)
     if (!seasonTours.some((t) => t.year === year && t.kind === "spring")) {
@@ -10533,7 +10719,7 @@ function KoshienSim() {
       }
       return {
         name: base ? base.name : genName(), pos: isP ? "投" : (base ? base.pos : pick(FPOS)),
-        quality, genius, gem, estLow, estHigh, rangeMiss, capBias, curEst, curLow, curHigh, seen, potEst, poolId: base ? base.id : null, look, poolFull: !!base && poolTaken >= 2, // v252
+        quality, genius, gem, outlier: !!(base && base.outlier), estLow, estHigh, rangeMiss, capBias, curEst, curLow, curHigh, seen, potEst, poolId: base ? base.id : null, look, poolFull: !!base && poolTaken >= 2, // v252
         season: stage.key, seasonFrom: pick(stage.from), faceKey: base ? base.faceKey : `c${r(1e9)}#${r(1e9)}`, // v182 口説いた季節・顔の種(入部後も同じ顔)
         from: base ? (base.nat ? "県外の注目中学生" : "県内の注目中学生") : gem && range === "地元" ? pick(["無名中学の隠れた逸材", "地元の身体能力おばけ", "中学では無名だった素材型"]) : range === "全国" ? pick(["県外の強豪中学", "全国大会出場シニア"]) : range === "県内" ? pick(["県内シニア", "県大会常連中学"]) : pick(["地元中学", "近隣の中学"]),
         flavor,
@@ -11518,6 +11704,7 @@ function KoshienSim() {
     });
     g.pauseGame = true; // 公式戦はイニングごとに止めて流れを見せる
     g.pauseCutoff = p0.pauseCutoff || pauseCutoff; // ユーザー指定: 試合ごとに選択、なければ設定のデフォルト
+    g.oppLv = p0.opp && p0.opp.school ? Math.min(3, scoutLevel(p0.opp.school, rivalry[p0.opp.name], rep, alumniHall.length, { pm: pmRecord.log.filter((m) => m.opp === p0.opp.name && m.y >= year - 2).length }).lv + (p0.scoutPlus || 0)) : 3; // v261 偵察の深さ(止まる条件の「気配」が札と同じ深さで決まるように)
     const lineupIds = new Set(p0.lineup.map((sl) => sl.pl.id));
     g.benchPool = roster.filter((p) => p0.benchIds.includes(p.id) && !lineupIds.has(p.id) && !ordered.includes(p) && !p.ache);
     if (p0.pr === "なし") g.flags.prDone = 99;
@@ -11792,7 +11979,7 @@ function KoshienSim() {
               else if (!g.myWon && wasStreak) body += `宿命の相手との一戦、今年は軍配が上がらなかった。`;
             }
           }
-          addNews({ title: `${teamName} ${g.myWon ? "勝利" : "惜敗"}(${tn}${rl})`, body });
+          addDiary(`${teamName} ${g.myWon ? "勝利" : "惜敗"}(${tn}${rl}、${myS2}-${opS2} ${pre.opp.name})`); // v257 3-3 部誌の1行に(記事 body は作るが載せない)
         }
       }
       // 通算記録の節目を通知(物語の積み重ね)
@@ -12082,7 +12269,8 @@ function KoshienSim() {
           if ((p.season && p.season.eThrow || 0) >= 3 && p.ar < 65 && !hasTrait(p, "送球難") && !hasTrait(p, "鉄砲肩")) { addTrait(p, "送球難"); addLog([`⚠ ${p.name}${gMark(p.grade)}、悪送球が今季${p.season.eThrow}つ目。「送球難」が弱点として定着した。ノックで克服できる。`]); }
           // 甲子園の申し子: 甲子園での打席の積み上げ
           if (bigStage && (st.ab || 0) > 0) {
-            p.tp.bigAb = (p.tp.bigAb || 0) + st.ab; p.tp.bigH = (p.tp.bigH || 0) + st.h;
+            p.tp.bigAb = (p.tp.bigAb || 0) + st.ab; p.tp.bigH = (p.tp.bigH || 0) + st.h; p.tp.bigHr = (p.tp.bigHr || 0) + (st.hr || 0);
+            if (p.tp.bigHr >= 2 && !hasTrait(p, "聖地の一発")) { addTrait(p, "聖地の一発"); addLog([`🌟 ${p.name}${gMark(p.grade)}、甲子園で通算${p.tp.bigHr}本塁打。「聖地の一発」が身についた。`]); } // v258
             if (p.tp.bigAb >= 12 && p.tp.bigH >= 6 && p.tp.bigH / p.tp.bigAb >= 0.4 && !hasTrait(p, "甲子園の申し子")) { addTrait(p, "甲子園の申し子"); addLog([`🌟 ${p.name}${gMark(p.grade)}、甲子園で${p.tp.bigAb}打数${p.tp.bigH}安打。大舞台で打つ「甲子園の申し子」と呼ばれるようになった。`]); addScrap(`${p.name}${gMark(p.grade)}、甲子園で打ち続け「甲子園の申し子」に`, "殊勲"); }
           }
         });
@@ -12090,6 +12278,7 @@ function KoshienSim() {
           const pc = me.pitchCount.get(p.id) || 0; if (pc <= 0) return;
           p.tp = p.tp || {}; p.tp.bigIp = (p.tp.bigIp || 0) + pc / 15; p.tp.bigR = (p.tp.bigR || 0) + (g.pRuns.get(p.id) || 0);
           if (p.tp.bigIp >= 14 && p.tp.bigR * 9 / p.tp.bigIp <= 1.5 && !hasTrait(p, "大舞台のエース")) { addTrait(p, "大舞台のエース"); addLog([`🌟 ${p.name}${gMark(p.grade)}、甲子園で${p.tp.bigIp.toFixed(0)}回を投げて失点${p.tp.bigR}。「大舞台のエース」の称号を得た。`]); addScrap(`${p.name}${gMark(p.grade)}、甲子園で投げ抜き「大舞台のエース」に`, "殊勲"); }
+          if (p.tp.bigIp >= 25 && p.tp.bigR * 9 / p.tp.bigIp <= 2.5 && !hasTrait(p, "甲子園の鉄人")) { addTrait(p, "甲子園の鉄人"); addLog([`🌟 ${p.name}${gMark(p.grade)}、甲子園で通算${p.tp.bigIp.toFixed(0)}回を失点${p.tp.bigR}で投げ抜いた。「甲子園の鉄人」が身についた。`]); } // v258
         });
         // 相反する得能の整理(勝負強い・勝負師が付けば勝負弱いは消える、精密機械→制球難、鉄砲肩→送球難)
         roster.forEach((p) => { if (!p.traits) return; if (hasTrait(p, "勝負強い") || hasTrait(p, "勝負師")) dropTrait(p, "勝負弱い"); if (hasTrait(p, "精密機械")) dropTrait(p, "制球難"); if (hasTrait(p, "鉄砲肩")) dropTrait(p, "送球難"); });
@@ -12170,7 +12359,7 @@ function KoshienSim() {
           const paper = makeClubPaperArticle({ schoolName: teamName, kindName: TOUR_DEF[tour.kind].name,
             games: _games, won: true, seniors: 0, isSummer: tour.kind === "summer",
             milestone: clubMilestone(tour.kind, _games.filter((g) => g.win).length, true) });
-          if (paper) addNews(paper);
+          if (paper) addDiary(`${TOUR_DEF[tour.kind].name}を終えて(優勝)`); // v257 3-3 部誌の1行に
         } catch (e) { /* 記事生成の失敗で優勝処理を壊さない */ }
         // フェーズE第2段階: 自県prefSummerResultsを更新(プレイヤーが県大会優勝)。runnerUp=決勝対戦相手。
         if (tour.kind === "summer") {
@@ -12198,7 +12387,7 @@ function KoshienSim() {
           games: _games, won: false, roundLbl: roundLblNow,
           milestone: clubMilestone(tour.kind, _games.filter((g) => g.win).length, false),
           seniors: tour.kind === "summer" ? roster.filter((p) => p.grade === 3).length : 0, isSummer: tour.kind === "summer" });
-        if (paper) addNews(paper);
+        if (paper) addDiary(`${TOUR_DEF[tour.kind].name}を終えて(${roundLblNow}で敗退)`); // v257 3-3 部誌の1行に
       } catch (e) { /* 記事生成の失敗で試合終了処理を壊さない */ }
       // ── v148 ユーザー要望(B案): 敗退後の大会は週送りで続いていく(観戦モード) ──
       // 残り試合は以後の週送りで1ラウンドずつ消化され、結果はニュースで届く。優勝校の確定・総括記事・
@@ -12359,20 +12548,29 @@ function KoshienSim() {
       broken.filter((bk) => bk.school === teamName).forEach((bk) => { const pl = roster.find((p) => p.name === bk.name); if (pl) pl.honors = [...(pl.honors || []), `${year}年${def.name}・${bk.cat}の大会記録`]; addLog([`📖 ${bk.name}が${def.name}の${bk.cat}記録を更新(${bk.v})。(📚記録室→歴代記録)`]); });
     } catch (e) { console.error("records", e); }
   };
-  const grantBigStageCpu = (bn) => { // v185 甲子園のベストナインに入った他校の選手は3割で金特級(自校は打席・投球の積み上げで取る)
-    const got = [];
-    bn.forEach((e) => {
-      if (e.school === teamName || Math.random() >= 0.3) return;
-      for (const pref in prefWorlds) { const sc = (prefWorlds[pref] || []).find((x) => x.name === e.school); if (!sc) continue;
-        const q = (sc.prospects || []).find((x) => x.name === e.name && x.grade === e.grade); if (!q) return;
-        const t = e.pos === "投" ? "大舞台のエース" : "甲子園の申し子"; if (hasTrait(q, t)) return; addTrait(q, t); got.push(`${e.name}(${e.school})の「${t}」`); return; }
+  const grantBigStageCpu = (kind) => { // v258 4-2 他校の大舞台の得能: ベストナインの3割の抽選をやめ、自校と同じ積み上げの条件(甲子園の通算成績)で付ける
+    const rows = tourStatStore[`${year}-${kind}`] || {}; const got = [];
+    const findQ = (row, id) => { for (const pref in prefWorlds) { const sc = (prefWorlds[pref] || []).find((x) => x.name === row.school); if (!sc) continue; const pool = [...(sc.prospects || []), ...(sc.retired3 || []), ...(sc.ace ? [sc.ace] : []), ...(sc.retiredAce ? [sc.retiredAce] : [])]; return pool.find((x) => String(x.id) === String(id)) || pool.find((x) => x.name === row.name && x.grade === row.grade) || null; } return null; }; // 夏に負けた3年は retired3 に移っている。エースは別の入れ物
+    Object.keys(rows).forEach((id) => {
+      const row = rows[id]; if (!row || row.school === teamName) return;
+      const q = findQ(row, id); if (!q) return; q.tp = q.tp || {};
+      if ((row.ab || 0) > 0) {
+        q.tp.bigAb = (q.tp.bigAb || 0) + row.ab; q.tp.bigH = (q.tp.bigH || 0) + (row.h || 0); q.tp.bigHr = (q.tp.bigHr || 0) + (row.hr || 0);
+        if (q.tp.bigAb >= 12 && q.tp.bigH >= 6 && q.tp.bigH / q.tp.bigAb >= 0.4 && !hasTrait(q, "甲子園の申し子")) { addTrait(q, "甲子園の申し子"); got.push(`${q.name}${gMark(q.grade)}(${row.school})は甲子園で通算${q.tp.bigAb}打数${q.tp.bigH}安打(${(q.tp.bigH / q.tp.bigAb).toFixed(3).replace(/^0/, "")})。「甲子園の申し子」`); }
+        if (q.tp.bigHr >= 2 && !hasTrait(q, "聖地の一発")) { addTrait(q, "聖地の一発"); got.push(`${q.name}${gMark(q.grade)}(${row.school})は甲子園で通算${q.tp.bigHr}本塁打。「聖地の一発」`); }
+      }
+      if ((row.pIp || 0) > 0) {
+        q.tp.bigIp = (q.tp.bigIp || 0) + row.pIp; q.tp.bigR = (q.tp.bigR || 0) + (row.pR || 0);
+        if (q.tp.bigIp >= 14 && q.tp.bigR * 9 / q.tp.bigIp <= 1.5 && !hasTrait(q, "大舞台のエース")) { addTrait(q, "大舞台のエース"); got.push(`${q.name}${gMark(q.grade)}(${row.school})は甲子園で通算${q.tp.bigIp.toFixed(0)}回を失点${q.tp.bigR}。「大舞台のエース」`); }
+        if (q.tp.bigIp >= 25 && q.tp.bigR * 9 / q.tp.bigIp <= 2.5 && !hasTrait(q, "甲子園の鉄人")) { addTrait(q, "甲子園の鉄人"); got.push(`${q.name}${gMark(q.grade)}(${row.school})は甲子園で通算${q.tp.bigIp.toFixed(0)}回を失点${q.tp.bigR}で投げ抜いた。「甲子園の鉄人」`); }
+      }
     });
-    if (got.length) addNews({ title: "大舞台で名を上げた選手", body: `甲子園での活躍が評価され、${got.join("、")}が各校で語られるようになった。` });
+    if (got.length) addNews({ title: "大舞台で名を上げた選手", body: got.map((t) => `${t}の名が付いた。`).join("\n") });
   };
   const specBestNine = (kind, size) => { // v172 観戦大会のベストナイン(新聞にも)
     noteRecords(kind); // v174
     const bn = bestNineFrom(`${year}-${kind}`, size);
-    if (bn && (kind === "national" || kind === "invitational")) { grantBigStageCpu(bn); bn.forEach((e) => addScoutBonus(e.id, SCOUT_BIGSTAGE_BONUS)); } // v185 / v251 見立てに小さく上乗せ
+    if (bn && (kind === "national" || kind === "invitational")) { grantBigStageCpu(kind); bn.forEach((e) => addScoutBonus(e.id, SCOUT_BIGSTAGE_BONUS)); } // v185 / v251 見立てに小さく上乗せ
     if (bn) addNews({ title: `${TOUR_DEF[kind].name}ベストナイン`, body: bn.map((e) => `【${e.pos}】${e.name}${gMark(e.grade)}(${e.school})${e.line ? ` ${e.line}` : ""}`).join("\n") });
     return bn;
   };
@@ -12416,7 +12614,7 @@ function KoshienSim() {
         champName: champEntry ? champEntry.name : null, myResult: "不参加", repPlace,
       }]);
       springSimYearRef.current = year; // 4月フォールバック(doYearbook内)の二重実行防止
-      afterAbsentInvitational(champEntry);
+      afterAbsentInvitational(champEntry, b, st.named || null); // v257 3-4 夏と同じ材料の総括(表・展望校を渡す)
       return;
     }
     // ── 不参加の秋近畿観戦の完了(甲子園と同型) ──
@@ -12501,7 +12699,7 @@ function KoshienSim() {
     if (bn) {
       addNews({ title: `${def.name}ベストナイン`, body: bn.map((e) => `【${e.pos}】${e.name}${gMark(e.grade)}(${e.school})${e.line ? ` ${e.line}` : ""}`).join("\n") });
       const mine = bn.filter((e) => e.school === teamName);
-      if (t.kind === "national" || t.kind === "invitational") { grantBigStageCpu(bn); bn.forEach((e) => addScoutBonus(e.id, SCOUT_BIGSTAGE_BONUS)); } // v185 / v251 見立てに小さく上乗せ
+      if (t.kind === "national" || t.kind === "invitational") { grantBigStageCpu(t.kind); bn.forEach((e) => addScoutBonus(e.id, SCOUT_BIGSTAGE_BONUS)); } // v185 / v251 見立てに小さく上乗せ
       if (mine.length) { mine.forEach((e) => { const pl = roster.find((p) => p.name === e.name); if (pl) pl.honors = [...(pl.honors || []), `${year}年${def.name}ベストナイン`]; }); addLog([`🏅 ${def.name}ベストナインに${mine.map((e) => `${e.name}(${e.pos})`).join("・")}が選ばれた(📚記録室)`]); }
     }
     setSeasonTours((prev) => [...prev, {
@@ -12575,16 +12773,16 @@ function KoshienSim() {
       if (champTeam.name === summary.conqueror) {
         // 自分を倒した相手がそのまま優勝
         if (earlyRound) {
-          addNews({ title: `【${teamName}新聞部】あの一戦は、事実上の決勝だった ── ${summary.conqueror}が優勝`, body: `${teamName}を${summary.lostRound}で破った${summary.conqueror}が、そのまま勝ち進み頂点に立った。早い段階での敗退に終わった${teamName}だが、振り返ればあの試合こそが、この大会の事実上の決勝戦だったのかもしれない。組み合わせの綾が生んだ、もう一つの決勝。${teamName}は優勝校に最も肉薄したチームだった、という見方もできる。` }); // v255a 自校を破った相手の記事は新聞部の記事(ユーザー決定)
+          addDiary(`あの一戦は、事実上の決勝だった ── ${summary.conqueror}が優勝`); // v257 3-3 部誌
           addScrap(`${summary.lostRound}で敗れた${summary.conqueror}がそのまま優勝。「あの一戦が事実上の決勝だった」`, "因縁");
         } else {
-          addNews({ title: `【${teamName}新聞部】${teamName}を破った${summary.conqueror}、そのまま優勝`, body: `${summary.lostRound}で${teamName}を下した${summary.conqueror}が、勢いそのままに優勝を飾った。${teamName}の敗戦は、優勝校が相手という不運でもあった。来年、雪辱を期す。` }); // v255a 新聞部の記事(ユーザー決定)。v255 で削った文は戻した
+          addDiary(`${teamName}を破った${summary.conqueror}、そのまま優勝`); // v257 3-3 部誌
           addScrap(`${teamName}を倒した${summary.conqueror}が優勝。負けた相手が頂点に立った`, "因縁");
         }
       } else if (reached >= totalRi - 1 && earlyRound) {
         // 自分を倒した相手が準優勝・ベスト4まで勝ち上がった
         const farLabel = reached >= totalRi ? "決勝" : reached >= totalRi - 1 ? "準決勝" : "上位";
-        addNews({ title: `【${teamName}新聞部】${teamName}を破った${summary.conqueror}、${farLabel}まで進出`, body: `序盤で${teamName}を退けた${summary.conqueror}は、その後も勝ち進み${farLabel}まで駒を進めた。${teamName}が当たったのは、この大会屈指の強豪だったということだ。負けはしたが、相手が悪かったとも言える。` }); // v255a 新聞部の記事(ユーザー決定)。v255 で削った文は戻した
+        addDiary(`${teamName}を破った${summary.conqueror}、${farLabel}まで進出`); // v257 3-3 部誌
       }
     }
     // 総括記事
@@ -13134,13 +13332,9 @@ function KoshienSim() {
             {seg(sgMove, [{ v: "normal", l: "1マスずつ" }, { v: "fast", l: "速く" }, { v: "skip", l: "省略" }], setSgMove)}
           </div>
           <div style={{ marginBottom: 10 }}>
-            <div style={{ fontSize: 14, color: "#5a7a62" }}>🎥 試合の表示(基本。試合中にも切り替えられる)</div>
-            {seg(matchView === "key" ? "normal" : matchView, [{ v: "normal", l: "普通(要所は1球ずつ)" }, { v: "fast", l: "早送り" }, { v: "result", l: "結果だけ" }], setMatchView)}
-          </div>
-          <div style={{ marginBottom: 10 }}>
             <div style={{ fontSize: 14, color: "#5a7a62" }}>⏸ サインを出す場面(チャンス・ピンチで止まる)</div>
-            <div style={{ fontSize: 12, color: "#6a7a6e", marginTop: 2 }}>5回からは得点圏に走者、7回からは走者あり、9回からはその回で終わりうる時は無死から。4回までは止まらない。試合ごとに開始画面でも変更可</div>
-            {seg(pauseCutoff, [{ v: "all", l: "5回から(標準)" }, { v: "mid", l: "7回から" }, { v: "late", l: "9回から" }, { v: "off", l: "なし" }], setPauseCutoff)}
+            <div style={{ fontSize: 12, color: "#6a7a6e", marginTop: 2 }}>勝負所だけ止まる: 決着のかかる打席、攻撃で相手の警戒(気配・守備位置)が見えている時(5回から)、継投・代打などの助言。1〜4回は止まらない。「多め」は仕掛けるか迷う場面でも止まる、「少なめ」は決着の打席と助言だけ</div>{/* v260, v261 */}
+            {seg(pauseCutoff === "late" ? "mid" : pauseCutoff, [{ v: "more", l: "多め" }, { v: "all", l: "標準" }, { v: "mid", l: "少なめ" }, { v: "off", l: "なし" }], setPauseCutoff)}
           </div>
           <div style={{ marginBottom: 10 }}>
             <div style={{ fontSize: 14, color: "#5a7a62" }}>🅰 文字サイズ</div>
@@ -13739,10 +13933,10 @@ function KoshienSim() {
               const byRep = [...prefSchools].sort((a, b) => (b.prestige || 0) - (a.prestige || 0));
               const myRank = 1 + byRep.filter((s) => (s.prestige || 0) > rep).length;
               return (<>
-                <div style={{ ...L.sub, fontSize: 13, marginBottom: 4 }}>自校の評判は県内{myRank}位相当。同格以上に勝てば評判が上がる。出た選手は練習10日ぶん成長</div>
+                <div style={{ ...L.sub, fontSize: 13, marginBottom: 4 }}>自校の評判は{prefRankWord(myRank, byRep.length)}。同格以上に勝てば評判が上がる。出た選手は練習10日ぶん成長</div>
                 {pmList.map((s) => { const rk = byRep.indexOf(s) + 1; const cls = (s.prestige || 0) >= rep + 10 ? "格上" : (s.prestige || 0) >= rep - 5 ? "同格" : "格下"; return (
                   <button key={s.name} style={{ ...L.btn, width: "100%", textAlign: "left", marginTop: 6, fontSize: 14 }} onClick={() => setPmConfirm(s)}>
-                    {s.name} <span style={{ color: cls === "格上" ? "#c4543f" : cls === "同格" ? "#b8860b" : "#6a7a6e" }}>評判 県内{rk}位({cls})</span><br />
+                    {s.name} <span style={{ color: cls === "格上" ? "#c4543f" : cls === "同格" ? "#b8860b" : "#6a7a6e" }}>評判 {prefRankWord(rk, byRep.length)}({cls})</span><br />
                     <span style={L.sub}>チーム力{rank(schoolPower(s))} / エース {s.ace.name}{gMark(s.ace.grade)}</span>
                   </button>
                 ); })}
@@ -13758,7 +13952,7 @@ function KoshienSim() {
           return (
             <Sheet title={`vs ${pmConfirm.name}`} onClose={() => { setPmConfirm(null); setPmStarter(null); }}>
               <div style={{ fontSize: 14, lineHeight: 1.7 }}>
-                相手チーム力:{rank(schoolPower(pmConfirm))}(エース {pmConfirm.ace.name}{gMark(pmConfirm.ace.grade)}/球威{rank(pmConfirm.ace.pow)})<br />
+                相手チーム力:{rank(schoolPower(pmConfirm))}(エース {pmConfirm.ace.name}{gMark(pmConfirm.ace.grade)}/球威{rankBand(pmConfirm.ace.pow, knowLv(pmConfirm))})<br />
                 {savedOrder ? "オーダー:手動編成" : autoYoung ? "オーダー:自動編成(下級生優先)" : "オーダー:自動編成(実力順)"}{tiredN > 0 ? ` / ⚠ 疲労気味の主力${tiredN}人` : ""}
               </div>
               <div style={{ ...L.sub, marginTop: 8, marginBottom: 4 }}>先発投手を選ぶ:</div>
@@ -14341,8 +14535,8 @@ function KoshienSim() {
                 const rv = rivalry[firstOpp.name];
                 return (
                   <div style={{ fontSize: 14, lineHeight: 1.9 }}>
-                    チーム力 <b style={{ color: rankColorL(schoolPower(sc)) }}>{rank(schoolPower(sc))}</b>(打線{rank(sc.off)}・守備{rank(sc.def)})<br />
-                    エース:{sc.ace.genius ? "💎" : ""}{sc.ace.name}{gMark(sc.ace.grade)}(球威{rank(sc.ace.pow)}/{sc.ace.genius ? "怪物世代" : "標準"})<br />
+                    チーム力 <b style={{ color: rankColorL(schoolPower(sc)) }}>{rank(schoolPower(sc))}</b>(打線{rankBand(sc.off, knowLv(sc, firstOpp.name))}・守備{rankBand(sc.def, knowLv(sc, firstOpp.name))})<br />
+                    エース:{sc.ace.genius ? "💎" : ""}{sc.ace.name}{gMark(sc.ace.grade)}(球威{rankBand(sc.ace.pow, knowLv(sc, firstOpp.name))}/{sc.ace.genius ? "怪物世代" : "標準"})<br />
                     今年の勢い:{currentForm(sc)}{sc.recent && sc.recent.length ? ` / 最近:${sc.recent.slice(0, 2).map((r) => r.res).join("、")}` : ""}
                     {rv && (rv.w + rv.l > 0) && <><br /><span style={{ color: rv.l >= 2 ? "#e0452b" : "#b8860b" }}>通算 {rv.w}勝{rv.l}敗{rv.l >= 2 ? " ── 因縁の相手" : ""}</span></>}
                   </div>
@@ -14393,11 +14587,11 @@ function KoshienSim() {
                   </div>
                   <div style={{ textAlign: "center" }}>
                     <div style={{ color: "#6a7a6e", fontSize: 12 }}>打線</div>
-                    <div style={{ color: rankColorL(sc.off) }}>{rank(sc.off)}</div>
+                    <div style={{ color: rankColorL(sc.off) }}>{rankBand(sc.off, knowLv(sc, opp.name))}</div>
                   </div>
                   <div style={{ textAlign: "center" }}>
                     <div style={{ color: "#6a7a6e", fontSize: 12 }}>守備</div>
-                    <div style={{ color: rankColorL(sc.def) }}>{rank(sc.def)}</div>
+                    <div style={{ color: rankColorL(sc.def) }}>{rankBand(sc.def, knowLv(sc, opp.name))}</div>
                   </div>
                   <div style={{ textAlign: "center" }}>
                     <div style={{ color: "#6a7a6e", fontSize: 12 }}>勢い</div>
@@ -14405,7 +14599,7 @@ function KoshienSim() {
                   </div>
                 </div>
                 <div style={{ fontSize: 14, textAlign: "center", color: "#1a3520", marginBottom: 4, padding: "4px", background: "#f6f2e6", borderRadius: 4 }}>
-                  ⚾ エース:{sc.ace.genius ? "💎" : ""}<b>{sc.ace.name}</b>{gMark(sc.ace.grade)}(球威{rank(sc.ace.pow)}{sc.ace.genius ? "・世代屈指の怪物" : sc.ace.grade === 3 ? "・最終学年の柱" : ""})
+                  ⚾ エース:{sc.ace.genius ? "💎" : ""}<b>{sc.ace.name}</b>{gMark(sc.ace.grade)}(球威{rankBand(sc.ace.pow, knowLv(sc, opp.name))}{sc.ace.genius ? "・世代屈指の怪物" : sc.ace.grade === 3 ? "・最終学年の柱" : ""})
                   <span style={{ display: "block", fontSize: 12, color: "#6a7a6e", marginTop: 2 }}>監督:{mgrOf(sc).name}({mgrOf(sc).label})</span>
                   {(() => {
                     // ユーザー要望(開示は対戦カードのみ): エース負荷の状態を1行。乱数でなく試合数由来の必然
@@ -14579,7 +14773,7 @@ function KoshienSim() {
                 {def.name}・{roundLabel(tour.bracket.ri, tour.bracket.size)}<br />
                 {TIERS[pre.opp.school.tier].name}・{currentForm(pre.opp.school)} / チーム力{rank(schoolPower(pre.opp.school))}<br />
                 {TOUR_DEF[tour.kind]?.national && pre.opp.school.region && pre.opp.school.region !== "県内" && <><span style={{ color: "#c4543f" }}>{pre.opp.school.region}地方の代表</span><br /></>}
-                エース:{pre.opp.school.ace.genius ? "💎" : ""}{pre.opp.school.ace.name}{gMark(pre.opp.school.ace.grade)}(球威{rank(pre.opp.school.ace.pow)})<br />
+                エース:{pre.opp.school.ace.genius ? "💎" : ""}{pre.opp.school.ace.name}{gMark(pre.opp.school.ace.grade)}(球威{rankBand(pre.opp.school.ace.pow, Math.min(3, knowLv(pre.opp.school, pre.opp.name) + (pre.scoutPlus || 0)))})<br />
                 {(pre.opp.school.recent || []).length > 0 && <>直近:{pre.opp.school.recent.slice(0, 3).map((rr2) => `${rr2.y}年${rr2.res}`).join("/")}<br /></>}
                 {rep >= 50 && <span style={{ color: "#d2691e" }}>⚠ 相手は当校を研究してくる(評判{rep >= 80 ? "・包囲網レベル" : rep >= 65 ? "・警戒レベル" : ""})<br /></span>}
                 {pre.important ? <span style={{ color: "#b8860b" }}>⚡ 大一番:選手に重圧がかかる試合</span> : null}{/* v254 采配確認の設定は廃止(止まる場面は全試合同じ決まり) */}
@@ -14673,10 +14867,20 @@ function KoshienSim() {
                 <select style={S.sel} value={pre.atkPolicy} onChange={(e) => { setPre({ ...pre, atkPolicy: e.target.value }); setSettings({ ...settings, atkPolicy: e.target.value }); }}>
                   {ATTACK_POLICIES.map((a) => <option key={a.key} value={a.key}>{a.name}({a.desc})</option>)}
                 </select>
+                {(() => { // v260 効き目の一文と、偵察で分かっている時の相性
+                  const preLv = pre.opp && pre.opp.school ? Math.min(3, scoutLevel(pre.opp.school, rivalry[pre.opp.name], rep, alumniHall.length, { pm: pmRecord.log.filter((m) => m.opp === pre.opp.name && m.y >= year - 2).length }).lv + (pre.scoutPlus || 0)) : 0;
+                  const a = ATTACK_POLICIES.find((x) => x.key === pre.atkPolicy), fit = policyFit("atk", pre.atkPolicy, pre.opp && pre.opp.school, preLv);
+                  return <div style={{ gridColumn: "1 / -1", fontSize: 12, color: "#5a7a62", lineHeight: 1.5 }}>{a ? a.how : ""}{fit ? <span style={{ display: "block", color: "#8a5a1a" }}>{fit}</span> : null}</div>;
+                })()}
                 <span style={{ color: "#5a7a62" }}>守備</span>
                 <select style={S.sel} value={pre.defStyle || "balance"} onChange={(e) => { setPre({ ...pre, defStyle: e.target.value }); setSettings({ ...settings, defStyle: e.target.value }); }}>
                   {DEF_POLICIES.map((a) => <option key={a.key} value={a.key}>{a.name}({a.desc})</option>)}
                 </select>
+                {(() => {
+                  const preLv = pre.opp && pre.opp.school ? Math.min(3, scoutLevel(pre.opp.school, rivalry[pre.opp.name], rep, alumniHall.length, { pm: pmRecord.log.filter((m) => m.opp === pre.opp.name && m.y >= year - 2).length }).lv + (pre.scoutPlus || 0)) : 0;
+                  const a = DEF_POLICIES.find((x) => x.key === (pre.defStyle || "balance")), fit = policyFit("def", pre.defStyle || "balance", pre.opp && pre.opp.school, preLv);
+                  return <div style={{ gridColumn: "1 / -1", fontSize: 12, color: "#5a7a62", lineHeight: 1.5 }}>{a ? a.how : ""}{fit ? <span style={{ display: "block", color: "#8a5a1a" }}>{fit}</span> : null}</div>;
+                })()}
                 <span style={{ color: "#5a7a62" }}>投手起用</span>
                 <select style={S.sel} value={pre.pitchPlan} onChange={(e) => { setPre({ ...pre, pitchPlan: e.target.value }); setSettings({ ...settings, pitchPlan: e.target.value }); }}>
                   {PITCH_PLAN.map((a) => <option key={a.key} value={a.key}>{a.name}({a.desc})</option>)}
@@ -14780,7 +14984,7 @@ function KoshienSim() {
     const paLog = g.paLog || [];
     const replaying = playCursor < paLog.length || (!g.done && !g.prompt && !!g.pauseGame); // v256 追いついた瞬間(次の打席を計算するまでの1描画)も再生中の扱い。前は1描画だけ画面の形が切り替わってチカチカした(feedback 12/11 1-1)
     const pr = replaying ? null : g.prompt; // 再生が終わるまで采配プロンプトも隠す(=過程を見てから判断)
-    const viewNow = (g.view || matchView) === "key" ? "normal" : (g.view || matchView); // v241
+    const viewNow = "fast"; // v258 1-2 表示の切り替えは廃止(ふだんは早送り。サインを出した打席だけ普通の表示は再生側で決める)
     const progressOn = viewNow === "result" && !pr; // v241 結果だけ=経過表示(得点板が埋まり、主な出来事が1行ずつ流れる)。止まる場面では普段の画面に切り替わる
     const snap = replaying ? (playCursor > 0 ? paLog[playCursor - 1] : null) : null;
     const V = replaying ? {
@@ -15030,8 +15234,6 @@ function KoshienSim() {
                   </div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>{/* v190 スマホ幅では折り返す(ボタンが縦に潰れない) */}
-                  {/* v154: 試合の表示(普通/早送り/要所/結果だけ)。この試合だけの切り替え。基本は設定で選ぶ */}
-                  {(() => { const view = g.view || matchView; return <span style={{ display: "inline-flex", gap: 2 }}>{[["normal", "普通"], ["fast", "早送り"], ["result", "結果だけ"]].map(([v, l]) => <button key={v} style={{ ...S.btn, ...(view === v ? { borderColor: "#b8860b", color: "#b8860b" } : S.btnDim), width: "auto", fontSize: 12, padding: "3px 6px", whiteSpace: "nowrap" }} onClick={() => { g.view = v; setGameS({ ...g }); }}>{l}</button>)}</span>; })()}
                   {replaying && <button style={{ ...S.btn, fontSize: 13, padding: "4px 12px", whiteSpace: "nowrap" }} onClick={() => { const g0 = gameS; if (!g0.done && !g0.prompt) { g0._runToStop = true; g0._forcePause = false; stepGame(g0, null); g0._runToStop = false; } setPlayCursor(g0.paLog.length); setGameS({ ...g0 }); }}>▶▶ スキップ</button>}{/* v254 1打席ずつの計算になったので、スキップは次の停止まで計算してから飛ぶ */}
                   {/* v148(ユーザー指摘「停止ボタンない」): ⏸は従来「試合進行中…」カードのみで、replaying中(=観戦の大半)は非表示だった。
                       再生中に押すと_forcePauseが立ち、次の打席の前で停止する(v254 1打席ずつ計算するようにしたので、押した次の打席で止まる)。 */}
@@ -15122,7 +15324,7 @@ function KoshienSim() {
                       if (g.bases[2] && g.outs < 2) tbtn("squeeze", "スクイズ", `バント${rank(nb.bu)}`, true);
                       const rTr = g.bases[0] ? (g.bases[0].pl.traits || []).filter((t) => t === "韋駄天" || t === "走塁巧者").map((t) => `★${t} `).join("") : ""; // v222 走者の得能を采配の手がかりに
                       if (g.bases[0] && g.outs < 2) tbtn("endrun", "エンドラン", `${rTr}ミート${rank(nb.mt)}`);
-                      if (g.bases[0] && !g.bases[1]) tbtn("steal", "盗塁", `${rTr}走${rank(g.bases[0].pl.sp)} vs 肩${rank(sideCatcherAr(g.A.isMe ? g.B : g.A))}`);
+                      if (g.bases[0] && !g.bases[1]) tbtn("steal", "盗塁", `${rTr}走${rank(g.bases[0].pl.sp)} vs 肩${rankBand(sideCatcherAr(g.A.isMe ? g.B : g.A), oppLv)}`);
                       tbtn("wait", "待て", "四球を狙う");
                       if ((g.benchPool || []).length) sbtn("ph", "代打", null, () => setManualSub(true));
                       if ((g.benchPool || []).length && (g.bases[0] || g.bases[1] || g.bases[2])) sbtn("pr", "代走", null, () => setManualSub(true));
@@ -15135,6 +15337,9 @@ function KoshienSim() {
                       sbtn("pc", "継投", null, () => setManualSub(true));
                       if ((g.bases[0] || g.bases[1]) && g.outs < 2 && curShift !== "bunt") tbtn("buntShift", "バント警戒", "小技を封じる");
                       if (g.bases[2] && g.outs < 2 && curShift !== "back") tbtn("backShift", "後退守備", "1点は許して確実にアウト");
+                      if (g.bases[0] && !g.bases[1]) tbtn("stealAlert", "盗塁警戒", "ウエストで刺す。四球は増える"); // v260 読み合い
+                      if (g.bases[2] && g.outs < 2) tbtn("squeezeAlert", "スクイズ警戒", "外して三塁走者を刺す");
+                      if (g._shiftIH === `${g.inn}-${g.half}`) tbtn("normalShift", "通常の守り", "手動の守備位置を解く"); // v261 守備位置は半イニング残るので戻す札(feedback 12/15b 2)
                     }
                     if (!btns.length) return null;
                     // ユーザー要望: 采配判断のための相手情報。守備時=次打者の打順と今日の成績、攻撃時=相手バッテリー・守備の目安
@@ -15146,13 +15351,14 @@ function KoshienSim() {
                       const ord = (atkNow.batIdx % 9) + 1;
                       infoLine = `次打者: ${ord}番 ${nb.name}${gMark(nb.grade)} ── ${today}${st && st.bb ? ` 四球${st.bb}` : ""}`;
                     } else if (myAtk2) {
-                      const curShift2 = g._paShift || null;
-                      infoLine = `相手: 投手${defNow.curP.name}(疲労${Math.round(defNow.curP.fatigue)}) / 守備${rank(sideFieldRating(defNow))} / 捕手肩${rank(sideCatcherAr(defNow))}${curShift2 ? ` / ⚠相手は${SHIFT_NAME[curShift2]}` : ""}`;
+                      infoLine = `相手: 投手${defNow.curP.name} / 守備${rankBand(sideFieldRating(defNow), oppLv)} / 捕手肩${rankBand(sideCatcherAr(defNow), oppLv)}`; // v260 疲労の数字と守備位置は材料の言葉へ
                     }
+                    const yomi = yomiLines(g, atkNow, defNow, g.oppLv != null ? g.oppLv : oppLv); // v260 読み合いの材料(言葉)。v261 止まる条件と同じ深さ
                     return (
                       <div style={{ margin: "2px 0 6px" }}>
                         <div style={{ fontSize: 12, color: "#9a7a2a", marginBottom: 3 }}>⚔ サイン{myAtk2 ? `(次打者:${nb.name}${gMark(nb.grade)})` : "(守備)"}。選ばなければ通常:</div>
                         {infoLine && <div style={{ fontSize: 12, color: "#5a7a62", marginBottom: 4, padding: "3px 6px", background: "#f1f7ee", borderRadius: 4 }}>{infoLine}</div>}
+                        {yomi.length > 0 && <div style={{ fontSize: 12, color: "#1a3520", marginBottom: 4, padding: "3px 6px", background: "#fdf7e8", borderRadius: 4, lineHeight: 1.5 }}>{yomi.map((t, i) => <div key={i}>・{t}</div>)}</div>}
                         <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>{btns}</div>
                       </div>
                     );
@@ -15960,13 +16166,13 @@ function KoshienSim() {
             <div>
               <div style={{ ...S.card, display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center", paddingTop: 8, paddingBottom: 8 }}>
                 <span style={{ fontSize: 13, color: "#5a7a62", marginRight: 2 }}>種類:</span>
-                {[["all", "すべて"], ["大会", "🏆 大会"], ["選手", "⭐ 選手"], ["世界", "🌐 球界"], ["自校", "🏫 自校"], ["新聞部", "📰 新聞部"]].map(([k, lb]) => ( // v255a 新聞部は別の種類
+                {[["all", "すべて"], ["大会", "🏆 大会"], ["選手", "⭐ 選手"], ["世界", "🌐 球界"], ["自校", "🏫 自校"], ["clip", "✂ 切り抜き帳"]].map(([k, lb]) => ( // v257 切り抜き帳=自校の名が載った一般記事(自動で集まる)
                   <button key={k} style={{ ...S.btn, fontSize: 13, padding: "3px 9px", ...(archCat === k ? { borderColor: "#b8860b", background: "#f6f2e6", color: "#b8860b" } : {}) }}
                     onClick={() => setArchCat(k)}>{lb}</button>
                 ))}
               </div>
               {(() => {
-                const catFiltered = archCat === "all" ? newsArchive.filter((n) => newsCategory(n.title) !== "新聞部") : newsArchive.filter((n) => newsCategory(n.title) === archCat); // v255a 「すべて」は世間の記事だけ。新聞部は 📰 新聞部 で見る
+                const catFiltered = archCat === "all" ? newsArchive : archCat === "clip" ? newsArchive.filter((n) => n.clip) : newsArchive.filter((n) => newsCategory(n.title) === archCat); // v257 切り抜き帳は clip の印が付いた記事
                 const shown = yFilter(catFiltered);
                 if (shown.length === 0) return <div style={{ ...S.card, color: "#5a7a62", fontSize: 14 }}>{archCat === "all" ? "まだ記事がない。大会が始まれば展望・総括が載る。" : "この種類の記事はまだない。"}</div>;
                 return shown.map((n, i) => {
@@ -16358,8 +16564,8 @@ function KoshienSim() {
           })()}
           {archTab === "schools" && !archSchool && (
             <div style={{ ...S.card, maxHeight: "65vh", overflowY: "auto" }}>
-              <div style={S.ttl}>県内勢力図(クリックで詳細)</div>
-              {[...prefSchools].sort((a, b) => schoolPower(b) - schoolPower(a)).map((sc) => (
+              <div style={S.ttl}>県内勢力図(評判順。クリックで詳細)</div>
+              {[...prefSchools].sort((a, b) => (b.prestige || 0) - (a.prestige || 0)).map((sc) => ( // v257 4-1 並びは評判順(戦力の正確な順位を見せない)
                 <div key={sc.name} onClick={() => setArchSchool(sc.name)}
                   style={{ display: "flex", gap: 8, fontSize: 14, padding: "4px 2px", borderBottom: "1px solid #e6dfcb", cursor: "pointer" }}>
                   <span style={{ width: 64, color: "#c4543f" }}>{TIERS[sc.tier].name}</span>
@@ -16395,7 +16601,8 @@ function KoshienSim() {
                 {(() => {
                   // 戦力の雰囲気を、攻守の厚みの帯(A〜E)で見せる。具体的な順位は出さない(攻略の答えにしない)。
                   // 攻撃力・守備/投手力を帯(A〜E)に。off/defの体感レンジ(おおむね30〜80)に合わせる。
-                  const bandOf = (v) => v >= 72 ? { t: "A", c: "#d2691e" } : v >= 62 ? { t: "B", c: "#b8860b" } : v >= 52 ? { t: "C", c: "#2e9d5f" } : v >= 42 ? { t: "D", c: "#3b6fb6" } : { t: "E", c: "#6a7a6e" };
+                  const lvK = knowLv(sc, rivalryKeyOf(sc)); // v257 4-1 幅で出す(前は A〜E の5段を正確に出していた)
+                  const bandOf = (v) => ({ t: rankBand(v, lvK), c: rankColorL(v) });
                   const offB = bandOf(sc.off), defB = bandOf(sc.def);
                   const aceB = bandOf(sc.ace ? sc.ace.pow : 40);
                   return (
